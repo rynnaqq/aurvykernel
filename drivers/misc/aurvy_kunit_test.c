@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * AURVY Kernel KUnit Test Suite (drivers/misc/aurvy_kunit_test.c)
+ *
+ * Validates pure AURVY subsystem state machines and invariants:
+ *  - Touch Response Engine frequency-floor calculation and safety clamping.
+ *  - Charging Control capacity cutoff, hysteresis band, and thermal guard.
+ *  - Kernel identity release-string authenticity (real 5.10 Linux version).
+ */
+
+#include <kunit/test.h>
+#include <linux/aurvy.h>
+#include <linux/string.h>
+#include <linux/utsname.h>
+
+static void aurvy_touch_boost_math_test(struct kunit *test)
+{
+	/* 0% or invalid spans return min_freq safely */
+	KUNIT_EXPECT_EQ(test, aurvy_calc_boost_freq(500000, 2000000, 0), 500000U);
+	KUNIT_EXPECT_EQ(test, aurvy_calc_boost_freq(2000000, 2000000, 55), 2000000U);
+	KUNIT_EXPECT_EQ(test, aurvy_calc_boost_freq(2200000, 2000000, 55), 2200000U);
+
+	/* Standard 55% boost across 500 MHz .. 2000 MHz -> 1325 MHz */
+	KUNIT_EXPECT_EQ(test, aurvy_calc_boost_freq(500000, 2000000, 55), 1325000U);
+
+	/* Requests above safety cap (85%) are clamped to 85% -> 1775 MHz */
+	KUNIT_EXPECT_EQ(test, aurvy_calc_boost_freq(500000, 2000000, 85), 1775000U);
+	KUNIT_EXPECT_EQ(test, aurvy_calc_boost_freq(500000, 2000000, 100), 1775000U);
+	KUNIT_EXPECT_EQ(test, aurvy_calc_boost_freq(500000, 2000000, 999), 1775000U);
+}
+
+static void aurvy_charge_hysteresis_test(struct kunit *test)
+{
+	/* Disabled control never limits charging */
+	KUNIT_EXPECT_FALSE(test, aurvy_charge_eval_state(false, 100, 500, 80, 75, 450, false));
+	KUNIT_EXPECT_FALSE(test, aurvy_charge_eval_state(false, 100, 500, 80, 75, 450, true));
+
+	/* Normal charging below stop_pct */
+	KUNIT_EXPECT_FALSE(test, aurvy_charge_eval_state(true, 79, 320, 80, 75, 450, false));
+
+	/* Reaches stop_pct -> engages charge limit */
+	KUNIT_EXPECT_TRUE(test, aurvy_charge_eval_state(true, 80, 320, 80, 75, 450, false));
+	KUNIT_EXPECT_TRUE(test, aurvy_charge_eval_state(true, 100, 320, 100, 95, 450, false));
+
+	/* Hysteresis band (resume_pct < cap < stop_pct): stays limited */
+	KUNIT_EXPECT_TRUE(test, aurvy_charge_eval_state(true, 78, 320, 80, 75, 450, true));
+	KUNIT_EXPECT_TRUE(test, aurvy_charge_eval_state(true, 76, 320, 80, 75, 450, true));
+
+	/* Drops to resume_pct -> resumes normal charging */
+	KUNIT_EXPECT_FALSE(test, aurvy_charge_eval_state(true, 75, 320, 80, 75, 450, true));
+
+	/* Thermal safety threshold (45.0 C) overrides low battery capacity */
+	KUNIT_EXPECT_TRUE(test, aurvy_charge_eval_state(true, 40, 450, 80, 75, 450, false));
+	/* Stays paused inside 2.0 C thermal hysteresis (43.5 C > 43.0 C) */
+	KUNIT_EXPECT_TRUE(test, aurvy_charge_eval_state(true, 40, 435, 80, 75, 450, true));
+	/* Resumes once cooled to 43.0 C */
+	KUNIT_EXPECT_FALSE(test, aurvy_charge_eval_state(true, 40, 430, 80, 75, 450, true));
+
+	/* Invalid resume >= stop is clamped safely below stop */
+	KUNIT_EXPECT_FALSE(test, aurvy_charge_eval_state(true, 79, 320, 80, 90, 450, true));
+}
+
+static void aurvy_identity_invariants_test(struct kunit *test)
+{
+	/* Kernel release must truthfully begin with real Linux 5.10. */
+	KUNIT_EXPECT_TRUE(test, strncmp(init_uts_ns.name.release, "5.10.", 5) == 0);
+	KUNIT_EXPECT_TRUE(test, strlen(AURVY_KERNEL_NAME) > 0);
+}
+
+static struct kunit_case aurvy_test_cases[] = {
+	KUNIT_CASE(aurvy_touch_boost_math_test),
+	KUNIT_CASE(aurvy_charge_hysteresis_test),
+	KUNIT_CASE(aurvy_identity_invariants_test),
+	{}
+};
+
+static struct kunit_suite aurvy_test_suite = {
+	.name = "aurvy",
+	.test_cases = aurvy_test_cases,
+};
+
+kunit_test_suites(&aurvy_test_suite);
+
+MODULE_LICENSE("GPL v2");

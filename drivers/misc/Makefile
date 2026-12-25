@@ -58,3 +58,5 @@ obj-$(CONFIG_UACCE)		+= uacce/
 obj-$(CONFIG_XILINX_SDFEC)	+= xilinx_sdfec.o
 obj-$(CONFIG_HISI_HIKEY_USB)	+= hisi_hikey_usb.o
 obj-$(CONFIG_UID_SYS_STATS)	+= uid_sys_stats.o
+obj-$(CONFIG_AURVY_INFO)	+= aurvy_info.o
+obj-$(CONFIG_AURVY_KUNIT_TEST)	+= aurvy_kunit_test.o

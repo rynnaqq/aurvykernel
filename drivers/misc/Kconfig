@@ -489,4 +489,23 @@ source "drivers/misc/ocxl/Kconfig"
 source "drivers/misc/cardreader/Kconfig"
 source "drivers/misc/habanalabs/Kconfig"
 source "drivers/misc/uacce/Kconfig"
+
+config AURVY_INFO
+	bool "AURVY Kernel Identity and Feature Telemetry (/sys/kernel/aurvy)"
+	depends on SYSFS
+	default n
+	help
+	  Exposes read-only AURVY kernel identity, release metadata, active
+	  variant/profile, and compiled-in feature telemetry under
+	  /sys/kernel/aurvy without falsifying UTS_RELEASE or Verified Boot.
+
+config AURVY_KUNIT_TEST
+	bool "KUnit unit tests for AURVY kernel subsystems"
+	depends on KUNIT=y
+	default n
+	help
+	  Runs KUnit tests validating AURVY Touch Response frequency clamping,
+	  AURVY Charging Control hysteresis and thermal safety transitions,
+	  and AURVY kernel release identity invariants.
+
 endmenu
