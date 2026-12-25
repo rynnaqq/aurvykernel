@@ -23,6 +23,7 @@ DO_CLEAN=0
 SKIP_KMI=0
 SKIP_ZIP=0
 PACKAGE_ONLY=0
+GAMING_PACK_ONLY=0
 VERSION_TAG="${VERSION_TAG:-}"
 TIMEZONE="${TZ:-Asia/Jakarta}"
 KBUILD_USER="${KBUILD_BUILD_USER:-aurvy}"
@@ -54,6 +55,7 @@ Options:
   --skip-kmi             Skip GKI KMI CRC verification
   --skip-zip             Build Image only, skip AnyKernel3 zip packaging
   --package-only         Package an existing out/arch/arm64/boot/Image into zip
+  --gaming-pack-only     Package only the Magisk/KernelSU Gaming & Stability Pack zip
   -h, --help             Show this help message
 
 Examples:
@@ -116,6 +118,10 @@ parse_args() {
                 ;;
             --package-only)
                 PACKAGE_ONLY=1
+                shift
+                ;;
+            --gaming-pack-only)
+                GAMING_PACK_ONLY=1
                 shift
                 ;;
             -h|--help)
@@ -469,14 +475,69 @@ EOF
     log_info "Checksum file:           $DIST_DIR/${zip_name}.sha256"
 }
 
+package_gaming_pack() {
+    local mod_src="$SCRIPT_DIR/packages/aurvy-gaming-module"
+    if [[ ! -d "$mod_src" ]]; then
+        log_warn "Gaming module source not found at $mod_src; skipping."
+        return 0
+    fi
+
+    local short_sha
+    short_sha=$(git rev-parse --short=8 HEAD 2>/dev/null || echo "nogit")
+    local date_tag
+    date_tag=$(TZ="$TIMEZONE" date +"%Y%m%d")
+
+    local pack_name="AurvyKernel-Gaming-Pack"
+    [[ -n "$VERSION_TAG" ]] && pack_name="${pack_name}-${VERSION_TAG}"
+    pack_name="${pack_name}-${date_tag}-${short_sha}.zip"
+
+    mkdir -p "$DIST_DIR"
+    local dist_abs
+    dist_abs="$(cd "$DIST_DIR" && pwd)"
+    local stage_dir
+    stage_dir=$(mktemp -d)
+    trap 'rm -rf "${stage_dir:-}"' RETURN
+
+    cp -a "$mod_src/." "$stage_dir/"
+    chmod 0755 "$stage_dir/service.sh" "$stage_dir/uninstall.sh" "$stage_dir/system/bin/aurvy-tune"
+
+    local pack_path="$dist_abs/$pack_name"
+    rm -f "$pack_path"
+    (
+        cd "$stage_dir"
+        zip -r9 -q "$pack_path" .
+    )
+
+    (
+        cd "$DIST_DIR"
+        sha256sum "$pack_name" > "${pack_name}.sha256"
+    )
+
+    if [[ -f "$DIST_DIR/BUILD_INFO.txt" ]]; then
+        printf 'Gaming Pack Zip: %s\n' "$pack_name" >> "$DIST_DIR/BUILD_INFO.txt"
+    fi
+
+    rm -rf "$stage_dir"
+    trap - RETURN
+
+    log_info "Packaged Gaming Pack zip: $DIST_DIR/$pack_name ($(du -h "$pack_path" | cut -f1))"
+}
+
 # --- Main ------------------------------------------------------------------
 main() {
     parse_args "$@"
 
     local t0=$SECONDS
+    if (( GAMING_PACK_ONLY == 1 )); then
+        command -v zip >/dev/null 2>&1 || { log_err "Missing 'zip' for packaging."; exit 1; }
+        package_gaming_pack
+        exit 0
+    fi
+
     if (( PACKAGE_ONLY == 1 )); then
         command -v zip >/dev/null 2>&1 || { log_err "Missing 'zip' for packaging."; exit 1; }
         package_anykernel
+        package_gaming_pack
         exit 0
     fi
 
@@ -492,6 +553,7 @@ main() {
 
     verify_kmi
     package_anykernel
+    package_gaming_pack
 
     local elapsed=$((SECONDS - t0))
     log_info "Done in $((elapsed / 60))m $((elapsed % 60))s."

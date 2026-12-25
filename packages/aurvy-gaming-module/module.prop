@@ -1,0 +1,6 @@
+id=aurvy_gaming_pack
+name=AurvyKernel Gaming & Stability Pack
+version=v1.0
+versionCode=100
+author=rynnaqq (AurvyKernel)
+description=Stability-first gaming & daily tuning pack for AurvyKernel 5.10 (BORE 5.1.0, BBRv3+FQ, ADIOS I/O, ZRAM/VM frame-time tuning). CLI: su -c aurvy-tune [gaming|balanced|battery|status]
