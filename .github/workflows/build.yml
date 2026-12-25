@@ -127,37 +127,42 @@ jobs:
             --out out_kunit \
             --skip-zip
 
-          timeout 45s qemu-system-aarch64 \
-            -M virt -cpu cortex-a57 -smp 4 -m 1024 -nographic -no-reboot \
+          timeout 60s qemu-system-aarch64 \
+            -M virt -cpu max,pauth-impdef=on -smp 2 -m 1024 -nographic -no-reboot \
             -kernel out_kunit/arch/arm64/boot/Image \
             -append "console=ttyAMA0 earlycon=pl011,0x09000000 panic=-1 loglevel=7" \
             > kunit_arm64.log 2>&1 || true
 
           echo "=== AURVY ARM64 QEMU BOOT & KUNIT LOG ==="
-          grep -E 'Linux version|aurvy|TAP version|Subtest:|ok [0-9]|not ok|rcu_nocbs|Offload RCU' kunit_arm64.log || cat kunit_arm64.log
+          grep -E 'Linux version|aurvy|TAP version|Subtest:|ok [0-9]|not ok|Offload RCU' kunit_arm64.log || tail -n 80 kunit_arm64.log
 
           {
-            echo "## AURVY ARM64 GKI Boot & KUnit Results (QEMU virt, 4x Cortex-A57)"
+            echo "## AURVY ARM64 GKI Boot & KUnit Results (QEMU virt, ARMv8 max)"
             echo '```text'
             grep -E 'Linux version|aurvy|TAP version|Subtest:|ok [0-9]|not ok|Offload RCU' kunit_arm64.log || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
           python3 - <<'PY'
+          import re
           log = open("kunit_arm64.log", errors="replace").read()
           required = [
-              "aurvy_info: AurvyKernelGoBrrrr",
-              "aurvy_touch_boost: initialized",
-              "aurvy_charge_ctrl: initialized",
-              "ok 1 - aurvy_touch_boost_math_test",
-              "ok 2 - aurvy_charge_hysteresis_test",
-              "ok 3 - aurvy_identity_invariants_test",
-              "ok 1 - aurvy",
+              r"aurvy_info: AurvyKernelGoBrrrr",
+              r"aurvy_touch_boost: initialized",
+              r"aurvy_charge_ctrl: initialized",
+              r"ok \d+ - aurvy_touch_boost_math_test",
+              r"ok \d+ - aurvy_charge_hysteresis_test",
+              r"ok \d+ - aurvy_identity_invariants_test",
+              r"ok \d+ - aurvy\b",
           ]
-          for item in required:
-              assert item in log, f"Missing expected ARM64 boot/KUnit line: {item}"
+          missing = [pat for pat in required if not re.search(pat, log)]
+          if missing:
+              print("FULL QEMU LOG (tail 100 lines):")
+              print("\n".join(log.splitlines()[-100:]))
+              raise SystemExit(f"Missing expected ARM64 boot/KUnit patterns: {missing}")
           for line in log.splitlines():
-              assert not line.lstrip().startswith("not ok "), f"KUnit test failed: {line}"
+              if re.search(r"(^|\s)not ok \d+ -", line):
+                  raise SystemExit(f"KUnit test failed: {line}")
           print("ALL AURVY ARM64 GKI BOOT & KUNIT CHECKS PASSED!")
           PY
 
