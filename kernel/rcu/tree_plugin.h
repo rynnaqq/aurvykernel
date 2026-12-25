@@ -1475,6 +1475,8 @@ static void rcu_cleanup_after_idle(void)
  * comma-separated list of CPUs and/or CPU ranges.  If an invalid list is
  * given, a warning is emitted and all CPUs are offloaded.
  */
+static bool rcu_nocb_is_setup;
+
 static int __init rcu_nocb_setup(char *str)
 {
 	alloc_bootmem_cpumask_var(&rcu_nocb_mask);
@@ -1485,9 +1487,34 @@ static int __init rcu_nocb_setup(char *str)
 			pr_warn("rcu_nocbs= bad CPU range, all CPUs set\n");
 			cpumask_setall(rcu_nocb_mask);
 		}
+	rcu_nocb_is_setup = true;
 	return 1;
 }
 __setup("rcu_nocbs=", rcu_nocb_setup);
+
+#ifdef CONFIG_RCU_LAZY
+/*
+ * How long to defer lazy RCU callbacks on idle offloaded CPUs before
+ * flushing them (default: 5 seconds, tunable via sysfs).
+ */
+static unsigned long jiffies_till_flush = 5 * HZ;
+module_param(jiffies_till_flush, ulong, 0644);
+
+static bool rcu_lazy_enable = true;
+module_param(rcu_lazy_enable, bool, 0644);
+
+static inline unsigned long rcu_lazy_flush_jiffies(void)
+{
+	unsigned long j = READ_ONCE(jiffies_till_flush);
+
+	return j ? j : 1;
+}
+#else
+static inline unsigned long rcu_lazy_flush_jiffies(void)
+{
+	return 1;
+}
+#endif
 
 static int __init parse_rcu_nocb_poll(char *arg)
 {
@@ -1677,8 +1704,15 @@ static void wake_nocb_gp(struct rcu_data *rdp, bool force,
 static void wake_nocb_gp_defer(struct rcu_data *rdp, int waketype,
 			       const char *reason)
 {
-	if (rdp->nocb_defer_wakeup == RCU_NOCB_WAKE_NOT)
-		mod_timer(&rdp->nocb_timer, jiffies + 1);
+	unsigned long mod_jiffies = jiffies + 1;
+
+	if (waketype == RCU_NOCB_WAKE_LAZY)
+		mod_jiffies = jiffies + rcu_lazy_flush_jiffies();
+
+	if (rdp->nocb_defer_wakeup == RCU_NOCB_WAKE_NOT ||
+	    (rdp->nocb_defer_wakeup == RCU_NOCB_WAKE_LAZY &&
+	     waketype >= RCU_NOCB_WAKE))
+		mod_timer(&rdp->nocb_timer, mod_jiffies);
 	if (rdp->nocb_defer_wakeup < waketype)
 		WRITE_ONCE(rdp->nocb_defer_wakeup, waketype);
 	trace_rcu_nocb_wake(rcu_state.name, rdp->cpu, reason);
@@ -1708,6 +1742,7 @@ static bool rcu_nocb_do_flush_bypass(struct rcu_data *rdp, struct rcu_head *rhp,
 	if (rhp)
 		rcu_segcblist_inc_len(&rdp->cblist); /* Must precede enqueue. */
 	rcu_cblist_flush_enqueue(&rcl, &rdp->nocb_bypass, rhp);
+	WRITE_ONCE(rdp->lazy_len, 0);
 	rcu_segcblist_insert_pend_cbs(&rdp->cblist, &rcl);
 	WRITE_ONCE(rdp->nocb_bypass_first, j);
 	rcu_nocb_bypass_unlock(rdp);
@@ -1764,12 +1799,20 @@ static void rcu_nocb_try_flush_bypass(struct rcu_data *rdp, unsigned long j)
  * there is only one CPU in operation.
  */
 static bool rcu_nocb_try_bypass(struct rcu_data *rdp, struct rcu_head *rhp,
-				bool *was_alldone, unsigned long flags)
+				bool *was_alldone, unsigned long flags,
+				bool lazy)
 {
 	unsigned long c;
 	unsigned long cur_gp_seq;
 	unsigned long j = jiffies;
 	long ncbs = rcu_cblist_n_cbs(&rdp->nocb_bypass);
+	long lazy_ncbs = READ_ONCE(rdp->lazy_len);
+	bool is_lazy = false;
+	unsigned long lazy_timeout = rcu_lazy_flush_jiffies();
+
+#ifdef CONFIG_RCU_LAZY
+	is_lazy = lazy && READ_ONCE(rcu_lazy_enable);
+#endif
 
 	if (!rcu_segcblist_is_offloaded(&rdp->cblist)) {
 		*was_alldone = !rcu_segcblist_pend_cbs(&rdp->cblist);
@@ -1802,8 +1845,8 @@ static bool rcu_nocb_try_bypass(struct rcu_data *rdp, struct rcu_head *rhp,
 
 	// If there hasn't yet been all that many ->cblist enqueues
 	// this jiffy, tell the caller to enqueue onto ->cblist.  But flush
-	// ->nocb_bypass first.
-	if (rdp->nocb_nobypass_count < nocb_nobypass_lim_per_jiffy) {
+	// ->nocb_bypass first.  Lazy callbacks always prefer ->nocb_bypass.
+	if (!is_lazy && rdp->nocb_nobypass_count < nocb_nobypass_lim_per_jiffy) {
 		rcu_nocb_lock(rdp);
 		*was_alldone = !rcu_segcblist_pend_cbs(&rdp->cblist);
 		if (*was_alldone)
@@ -1814,13 +1857,19 @@ static bool rcu_nocb_try_bypass(struct rcu_data *rdp, struct rcu_head *rhp,
 		return false; // Caller must enqueue the callback.
 	}
 
-	// If ->nocb_bypass has been used too long or is too full,
+	// If ->nocb_bypass has been used too long or is too full, or if a
+	// non-lazy callback arrives while only lazy callbacks are queued,
 	// flush ->nocb_bypass to ->cblist.
-	if ((ncbs && j != READ_ONCE(rdp->nocb_bypass_first)) ||
-	    ncbs >= qhimark) {
+	if (ncbs >= qhimark ||
+	    (ncbs && !is_lazy &&
+	     (j != READ_ONCE(rdp->nocb_bypass_first) || lazy_ncbs == ncbs)) ||
+	    (ncbs && is_lazy &&
+	     (lazy_ncbs != ncbs
+	      ? j != READ_ONCE(rdp->nocb_bypass_first)
+	      : time_after_eq(j, READ_ONCE(rdp->nocb_bypass_first) + lazy_timeout)))) {
 		rcu_nocb_lock(rdp);
+		*was_alldone = !rcu_segcblist_pend_cbs(&rdp->cblist);
 		if (!rcu_nocb_flush_bypass(rdp, rhp, j)) {
-			*was_alldone = !rcu_segcblist_pend_cbs(&rdp->cblist);
 			if (*was_alldone)
 				trace_rcu_nocb_wake(rcu_state.name, rdp->cpu,
 						    TPS("FirstQ"));
@@ -1833,7 +1882,10 @@ static bool rcu_nocb_try_bypass(struct rcu_data *rdp, struct rcu_head *rhp,
 			rcu_advance_cbs_nowake(rdp->mynode, rdp);
 			rdp->nocb_gp_adv_time = j;
 		}
-		rcu_nocb_unlock_irqrestore(rdp, flags);
+		if (IS_ENABLED(CONFIG_RCU_LAZY) && *was_alldone)
+			__call_rcu_nocb_wake(rdp, true, flags, false);
+		else
+			rcu_nocb_unlock_irqrestore(rdp, flags);
 		return true; // Callback already enqueued.
 	}
 
@@ -1843,6 +1895,8 @@ static bool rcu_nocb_try_bypass(struct rcu_data *rdp, struct rcu_head *rhp,
 	ncbs = rcu_cblist_n_cbs(&rdp->nocb_bypass);
 	rcu_segcblist_inc_len(&rdp->cblist); /* Must precede enqueue. */
 	rcu_cblist_enqueue(&rdp->nocb_bypass, rhp);
+	if (is_lazy)
+		WRITE_ONCE(rdp->lazy_len, rdp->lazy_len + 1);
 	if (!ncbs) {
 		WRITE_ONCE(rdp->nocb_bypass_first, j);
 		trace_rcu_nocb_wake(rcu_state.name, rdp->cpu, TPS("FirstBQ"));
@@ -1857,7 +1911,7 @@ static bool rcu_nocb_try_bypass(struct rcu_data *rdp, struct rcu_head *rhp,
 		if (!rcu_segcblist_pend_cbs(&rdp->cblist)) {
 			trace_rcu_nocb_wake(rcu_state.name, rdp->cpu,
 					    TPS("FirstBQwake"));
-			__call_rcu_nocb_wake(rdp, true, flags);
+			__call_rcu_nocb_wake(rdp, true, flags, is_lazy);
 		} else {
 			trace_rcu_nocb_wake(rcu_state.name, rdp->cpu,
 					    TPS("FirstBQnoWake"));
@@ -1874,7 +1928,7 @@ static bool rcu_nocb_try_bypass(struct rcu_data *rdp, struct rcu_head *rhp,
  * If warranted, also wake up the kthread servicing this CPUs queues.
  */
 static void __call_rcu_nocb_wake(struct rcu_data *rdp, bool was_alldone,
-				 unsigned long flags)
+				 unsigned long flags, bool lazy)
 				 __releases(rdp->nocb_lock)
 {
 	unsigned long cur_gp_seq;
@@ -1894,7 +1948,11 @@ static void __call_rcu_nocb_wake(struct rcu_data *rdp, bool was_alldone,
 	len = rcu_segcblist_n_cbs(&rdp->cblist);
 	if (was_alldone) {
 		rdp->qlen_last_fqs_check = len;
-		if (!irqs_disabled_flags(flags)) {
+		if (lazy) {
+			wake_nocb_gp_defer(rdp, RCU_NOCB_WAKE_LAZY,
+					   TPS("WakeLazyIsDeferred"));
+			rcu_nocb_unlock_irqrestore(rdp, flags);
+		} else if (!irqs_disabled_flags(flags)) {
 			/* ... if queue was empty ... */
 			wake_nocb_gp(rdp, false, flags);
 			trace_rcu_nocb_wake(rcu_state.name, rdp->cpu,
@@ -1937,7 +1995,7 @@ static void do_nocb_bypass_wakeup_timer(struct timer_list *t)
 	trace_rcu_nocb_wake(rcu_state.name, rdp->cpu, TPS("Timer"));
 	rcu_nocb_lock_irqsave(rdp, flags);
 	smp_mb__after_spinlock(); /* Timer expire before wakeup. */
-	__call_rcu_nocb_wake(rdp, true, flags);
+	__call_rcu_nocb_wake(rdp, true, flags, false);
 }
 
 /*
@@ -1947,7 +2005,9 @@ static void do_nocb_bypass_wakeup_timer(struct timer_list *t)
 static void nocb_gp_wait(struct rcu_data *my_rdp)
 {
 	bool bypass = false;
+	bool lazy = false;
 	long bypass_ncbs;
+	long lazy_ncbs;
 	int __maybe_unused cpu = my_rdp->cpu;
 	unsigned long cur_gp_seq;
 	unsigned long flags;
@@ -1971,12 +2031,18 @@ static void nocb_gp_wait(struct rcu_data *my_rdp)
 		trace_rcu_nocb_wake(rcu_state.name, rdp->cpu, TPS("Check"));
 		rcu_nocb_lock_irqsave(rdp, flags);
 		bypass_ncbs = rcu_cblist_n_cbs(&rdp->nocb_bypass);
+		lazy_ncbs = READ_ONCE(rdp->lazy_len);
 		if (bypass_ncbs &&
-		    (time_after(j, READ_ONCE(rdp->nocb_bypass_first) + 1) ||
-		     bypass_ncbs > 2 * qhimark)) {
+		    (bypass_ncbs > 2 * qhimark ||
+		     (bypass_ncbs != lazy_ncbs &&
+		      time_after(j, READ_ONCE(rdp->nocb_bypass_first) + 1)) ||
+		     (bypass_ncbs == lazy_ncbs &&
+		      time_after_eq(j, READ_ONCE(rdp->nocb_bypass_first) +
+				    rcu_lazy_flush_jiffies())))) {
 			// Bypass full or old, so flush it.
 			(void)rcu_nocb_try_flush_bypass(rdp, j);
 			bypass_ncbs = rcu_cblist_n_cbs(&rdp->nocb_bypass);
+			lazy_ncbs = READ_ONCE(rdp->lazy_len);
 		} else if (!bypass_ncbs && rcu_segcblist_empty(&rdp->cblist)) {
 			rcu_nocb_unlock_irqrestore(rdp, flags);
 			continue; /* No callbacks here, try next. */
@@ -1984,10 +2050,13 @@ static void nocb_gp_wait(struct rcu_data *my_rdp)
 		if (bypass_ncbs) {
 			trace_rcu_nocb_wake(rcu_state.name, rdp->cpu,
 					    TPS("Bypass"));
-			bypass = true;
+			if (bypass_ncbs == lazy_ncbs)
+				lazy = true;
+			else
+				bypass = true;
 		}
 		rnp = rdp->mynode;
-		if (bypass) {  // Avoid race with first bypass CB.
+		if (bypass || lazy) {  // Avoid race with first bypass CB.
 			WRITE_ONCE(my_rdp->nocb_defer_wakeup,
 				   RCU_NOCB_WAKE_NOT);
 			del_timer(&my_rdp->nocb_timer);
@@ -2032,14 +2101,15 @@ static void nocb_gp_wait(struct rcu_data *my_rdp)
 			rcu_gp_kthread_wake();
 	}
 
-	my_rdp->nocb_gp_bypass = bypass;
+	my_rdp->nocb_gp_bypass = bypass || lazy;
 	my_rdp->nocb_gp_gp = needwait_gp;
 	my_rdp->nocb_gp_seq = needwait_gp ? wait_gp_seq : 0;
-	if (bypass && !rcu_nocb_poll) {
+	if ((bypass || lazy) && !rcu_nocb_poll) {
+		unsigned long delay = bypass ? 2 : rcu_lazy_flush_jiffies();
 		// At least one child with non-empty ->nocb_bypass, so set
 		// timer in order to avoid stranding its callbacks.
 		raw_spin_lock_irqsave(&my_rdp->nocb_gp_lock, flags);
-		mod_timer(&my_rdp->nocb_bypass_timer, j + 2);
+		mod_timer(&my_rdp->nocb_bypass_timer, j + delay);
 		raw_spin_unlock_irqrestore(&my_rdp->nocb_gp_lock, flags);
 	}
 	if (rcu_nocb_poll) {
@@ -2064,7 +2134,7 @@ static void nocb_gp_wait(struct rcu_data *my_rdp)
 	}
 	if (!rcu_nocb_poll) {
 		raw_spin_lock_irqsave(&my_rdp->nocb_gp_lock, flags);
-		if (bypass)
+		if (bypass || lazy)
 			del_timer(&my_rdp->nocb_bypass_timer);
 		WRITE_ONCE(my_rdp->nocb_gp_sleep, true);
 		raw_spin_unlock_irqrestore(&my_rdp->nocb_gp_lock, flags);
@@ -2160,17 +2230,17 @@ static int rcu_nocb_cb_kthread(void *arg)
 /* Is a deferred wakeup of rcu_nocb_kthread() required? */
 static int rcu_nocb_need_deferred_wakeup(struct rcu_data *rdp)
 {
-	return READ_ONCE(rdp->nocb_defer_wakeup);
+	return READ_ONCE(rdp->nocb_defer_wakeup) >= RCU_NOCB_WAKE;
 }
 
 /* Do a deferred wakeup of rcu_nocb_kthread(). */
-static void do_nocb_deferred_wakeup_common(struct rcu_data *rdp)
+static void do_nocb_deferred_wakeup_common(struct rcu_data *rdp, int level)
 {
 	unsigned long flags;
 	int ndw;
 
 	rcu_nocb_lock_irqsave(rdp, flags);
-	if (!rcu_nocb_need_deferred_wakeup(rdp)) {
+	if (READ_ONCE(rdp->nocb_defer_wakeup) < level) {
 		rcu_nocb_unlock_irqrestore(rdp, flags);
 		return;
 	}
@@ -2184,7 +2254,7 @@ static void do_nocb_deferred_wakeup_timer(struct timer_list *t)
 {
 	struct rcu_data *rdp = from_timer(rdp, t, nocb_timer);
 
-	do_nocb_deferred_wakeup_common(rdp);
+	do_nocb_deferred_wakeup_common(rdp, RCU_NOCB_WAKE_LAZY);
 }
 
 /*
@@ -2195,12 +2265,64 @@ static void do_nocb_deferred_wakeup_timer(struct timer_list *t)
 static void do_nocb_deferred_wakeup(struct rcu_data *rdp)
 {
 	if (rcu_nocb_need_deferred_wakeup(rdp))
-		do_nocb_deferred_wakeup_common(rdp);
+		do_nocb_deferred_wakeup_common(rdp, RCU_NOCB_WAKE);
 }
 
 void rcu_nocb_flush_deferred_wakeup(void)
 {
 	do_nocb_deferred_wakeup(this_cpu_ptr(&rcu_data));
+}
+
+static unsigned long rcu_lazy_shrink_count(void)
+{
+	unsigned long count = 0;
+#ifdef CONFIG_RCU_LAZY
+	int cpu;
+
+	if (!cpumask_available(rcu_nocb_mask))
+		return 0;
+	for_each_cpu(cpu, rcu_nocb_mask) {
+		struct rcu_data *rdp = per_cpu_ptr(&rcu_data, cpu);
+
+		count += READ_ONCE(rdp->lazy_len);
+	}
+#endif
+	return count;
+}
+
+static unsigned long rcu_lazy_shrink_scan(unsigned long nr_to_scan)
+{
+	unsigned long freed = 0;
+#ifdef CONFIG_RCU_LAZY
+	int cpu;
+	unsigned long flags;
+
+	if (!cpumask_available(rcu_nocb_mask))
+		return 0;
+	for_each_cpu(cpu, rcu_nocb_mask) {
+		struct rcu_data *rdp = per_cpu_ptr(&rcu_data, cpu);
+		long lazy_cbs;
+
+		if (!READ_ONCE(rdp->lazy_len))
+			continue;
+		rcu_nocb_lock_irqsave(rdp, flags);
+		lazy_cbs = READ_ONCE(rdp->lazy_len);
+		if (lazy_cbs > 0) {
+			bool was_alldone = !rcu_segcblist_pend_cbs(&rdp->cblist);
+
+			rcu_nocb_try_flush_bypass(rdp, jiffies);
+			if (!READ_ONCE(rdp->lazy_len)) {
+				freed += lazy_cbs;
+				__call_rcu_nocb_wake(rdp, was_alldone, flags, false);
+				if (freed >= nr_to_scan)
+					break;
+				continue;
+			}
+		}
+		rcu_nocb_unlock_irqrestore(rdp, flags);
+	}
+#endif
+	return freed;
 }
 
 void __init rcu_init_nohz(void)
@@ -2213,6 +2335,10 @@ void __init rcu_init_nohz(void)
 	if (tick_nohz_full_running && cpumask_weight(tick_nohz_full_mask))
 		need_rcu_nocb_mask = true;
 #endif /* #if defined(CONFIG_NO_HZ_FULL) */
+#if defined(CONFIG_RCU_NOCB_CPU_DEFAULT_ALL)
+	if (!rcu_nocb_is_setup)
+		need_rcu_nocb_mask = true;
+#endif
 
 	if (!cpumask_available(rcu_nocb_mask) && need_rcu_nocb_mask) {
 		if (!zalloc_cpumask_var(&rcu_nocb_mask, GFP_KERNEL)) {
@@ -2222,6 +2348,11 @@ void __init rcu_init_nohz(void)
 	}
 	if (!cpumask_available(rcu_nocb_mask))
 		return;
+
+#if defined(CONFIG_RCU_NOCB_CPU_DEFAULT_ALL)
+	if (!rcu_nocb_is_setup)
+		cpumask_copy(rcu_nocb_mask, cpu_possible_mask);
+#endif
 
 #if defined(CONFIG_NO_HZ_FULL)
 	if (tick_nohz_full_running)
@@ -2514,15 +2645,26 @@ static bool rcu_nocb_flush_bypass(struct rcu_data *rdp, struct rcu_head *rhp,
 }
 
 static bool rcu_nocb_try_bypass(struct rcu_data *rdp, struct rcu_head *rhp,
-				bool *was_alldone, unsigned long flags)
+				bool *was_alldone, unsigned long flags,
+				bool lazy)
 {
 	return false;
 }
 
 static void __call_rcu_nocb_wake(struct rcu_data *rdp, bool was_empty,
-				 unsigned long flags)
+				 unsigned long flags, bool lazy)
 {
 	WARN_ON_ONCE(1);  /* Should be dead code! */
+}
+
+static unsigned long rcu_lazy_shrink_count(void)
+{
+	return 0;
+}
+
+static unsigned long rcu_lazy_shrink_scan(unsigned long nr_to_scan)
+{
+	return 0;
 }
 
 static void __init rcu_boot_init_nocb_percpu_data(struct rcu_data *rdp)
