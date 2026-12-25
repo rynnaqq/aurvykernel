@@ -16,6 +16,7 @@ ANYKERNEL_DIR="${ANYKERNEL_DIR:-AnyKernel3}"
 ANYKERNEL_REPO="${ANYKERNEL_REPO:-https://github.com/osm0sis/AnyKernel3.git}"
 TARGET_ARCH="arm64"
 VARIANT="${VARIANT:-both}" # vanilla | bakasu | both
+PROFILE="${PROFILE:-prod}" # prod | dev
 LOCAL_VERSION="${LOCAL_VERSION:-}"
 LOCAL_VERSION_DEFAULT="-AurvyKernelGoBrrrr"
 BUILD_ID="${BUILD_ID:-}"
@@ -46,8 +47,9 @@ AnyKernel3 flashable zip.
 Options:
   --variant <mode>       vanilla | bakasu | both (default: both)
                          vanilla : Clean GKI kernel (patch with Magisk/KSU/BakaSU LKM/APatch)
-                         bakasu  : BakaSU built-in GKI 2.0 root (flash & use directly)
+                         bakasu  : BakaSU + SUSFS v2.4.0 built-in root (flash & use directly)
                          both    : Build and package both Vanilla and BakaSU variants
+  --profile <prod|dev>   Build profile: prod (KMI-safe, default) or dev (DWARF + KUnit)
   --localversion <str>   Base LOCALVERSION suffix (default: -AurvyKernelGoBrrrr)
   --build-id <id>        Optional build ID suffix (default: random 8-char hex per build)
   --lto <thin|full|none> LTO mode (default: thin)
@@ -78,6 +80,10 @@ parse_args() {
         case "$1" in
             --variant)
                 VARIANT="${2:?--variant requires a value}"
+                shift 2
+                ;;
+            --profile)
+                PROFILE="${2:?--profile requires a value}"
                 shift 2
                 ;;
             --localversion)
@@ -154,6 +160,14 @@ parse_args() {
             ;;
         *)
             log_err "Invalid --variant value: '$VARIANT' (expected: vanilla, bakasu, or both)"
+            exit 2
+            ;;
+    esac
+
+    case "$PROFILE" in
+        prod|dev) ;;
+        *)
+            log_err "Invalid --profile value: '$PROFILE' (expected: prod or dev)"
             exit 2
             ;;
     esac
@@ -357,16 +371,29 @@ configure_kernel() {
     printf '%s' "-${build_id}" > .scmversion
 
     local -a config_targets=(gki_defconfig aurvy.config)
+    if [[ "$PROFILE" == "dev" ]]; then
+        config_targets+=(aurvy_dev.config)
+    else
+        config_targets+=(aurvy_prod.config)
+    fi
     if [[ "$v" == "bakasu" ]]; then
         config_targets+=(bakasu.config)
     fi
 
-    log_info "Configuring $(variant_label "$v") kernel: ${config_targets[*]} (LTO=${LTO_MODE})..."
+    log_info "Configuring $(variant_label "$v") kernel [${PROFILE}]: ${config_targets[*]} (LTO=${LTO_MODE})..."
     make "${MAKE_ARGS[@]}" "${config_targets[@]}"
 
     if [[ "$v" == "vanilla" ]]; then
         scripts/config --file "$out_dir/.config" -d KSU
     fi
+
+    case "$PROFILE" in
+        prod|dev) ;;
+        *)
+            log_err "Invalid --profile value: '$PROFILE' (expected: prod or dev)"
+            exit 2
+            ;;
+    esac
 
     case "$LTO_MODE" in
         thin)
@@ -421,6 +448,10 @@ verify_kmi() {
     local out_dir=$1
     if (( SKIP_KMI == 1 )); then
         log_warn "Skipping KMI verification (--skip-kmi)."
+        return 0
+    fi
+    if [[ "$PROFILE" == "dev" ]]; then
+        log_warn "Skipping strict KMI freeze check in --profile dev (CONFIG_KUNIT=y extends struct task_struct)."
         return 0
     fi
 
@@ -573,6 +604,7 @@ package_anykernel() {
 
     cat > "$DIST_DIR/BUILD_INFO-${v_label}.txt" <<EOF
 Variant        : $v_label
+Profile        : $PROFILE
 Root Support   : $root_desc
 Kernel Release : $uts_release
 Build ID       : $build_id

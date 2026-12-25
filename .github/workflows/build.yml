@@ -26,6 +26,14 @@ on:
           - thin
           - full
           - none
+      profile:
+        description: "Build profile (prod=KMI-frozen, dev=KUnit+DWARF)"
+        required: false
+        default: "prod"
+        type: choice
+        options:
+          - prod
+          - dev
       version_tag:
         description: "Optional zip / release tag suffix (e.g. r1)"
         required: false
@@ -67,8 +75,33 @@ env:
   TZ: "Asia/Jakarta"
 
 jobs:
+  kunit:
+    name: Run AURVY KUnit Tests (ARCH=um)
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          submodules: true
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential flex libelf-dev libssl-dev make perl python3
+
+      - name: Run AURVY KUnit test suite
+        run: |
+          mkdir -p .kunit_aurvy
+          cp tools/aurvy/aurvy.kunitconfig .kunit_aurvy/.kunitconfig
+          ./tools/testing/kunit/kunit.py run \
+            --build_dir=.kunit_aurvy \
+            --jobs="$(nproc)"
+
   build:
-    name: Build ${{ matrix.variant == 'bakasu' && 'BakaSU' || 'Vanilla' }} (${{ inputs.lto || 'thin' }} LTO)
+    name: Build ${{ matrix.variant == 'bakasu' && 'BakaSU' || 'Vanilla' }} (${{ inputs.profile || 'prod' }}, ${{ inputs.lto || 'thin' }} LTO)
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -129,6 +162,7 @@ jobs:
           AURVY_TOOLCHAIN_ROOT: ${{ runner.temp }}/aurvy-toolchain
           CCACHE_DIR: ${{ runner.temp }}/ccache
           INPUT_VARIANT: ${{ matrix.variant }}
+          INPUT_PROFILE: ${{ inputs.profile || 'prod' }}
           INPUT_LOCALVERSION: ${{ inputs.localversion || '-AurvyKernelGoBrrrr' }}
           INPUT_LTO: ${{ inputs.lto || 'thin' }}
           INPUT_VERSION_TAG: ${{ inputs.version_tag || '' }}
@@ -137,6 +171,7 @@ jobs:
 
           ARGS=(
             --variant "${INPUT_VARIANT}"
+            --profile "${INPUT_PROFILE}"
             --toolchain download
             --llvm-version "${LLVM_VERSION}"
             --localversion "${INPUT_LOCALVERSION}"
