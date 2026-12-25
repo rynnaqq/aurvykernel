@@ -403,5 +403,15 @@ config QORIQ_CPUFREQ
 	  This adds the CPUFreq driver support for Freescale QorIQ SoCs
 	  which are capable of changing the CPU's frequency dynamically.
 
+config AURVY_TOUCH_BOOST
+	bool "AURVY Touch Response Engine (FREQ_QOS_MIN input boost)"
+	depends on CPU_FREQ && INPUT
+	default n
+	help
+	  KMI-safe touch-triggered CPU frequency floor boost using standard
+	  input_register_handler() and FREQ_QOS_MIN requests. Respects thermal
+	  FREQ_QOS_MAX cooling caps, debounces touch events, expires
+	  automatically, and cancels on suspend.
+
 endif
 endmenu
