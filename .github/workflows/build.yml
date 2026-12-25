@@ -112,7 +112,7 @@ jobs:
             ccache-gki510-kunit-dev-
             ccache-gki510-vanilla-
 
-      - name: Build dev GKI ARM64 kernel and run KUnit in QEMU
+      - name: Build dev GKI ARM64 kernel
         env:
           AURVY_TOOLCHAIN_ROOT: ${{ runner.temp }}/aurvy-toolchain
           CCACHE_DIR: ${{ runner.temp }}/ccache-kunit
@@ -127,10 +127,13 @@ jobs:
             --out out_kunit \
             --skip-zip
 
+      - name: Boot dev GKI ARM64 kernel and run KUnit in QEMU
+        run: |
           timeout 60s qemu-system-aarch64 \
-            -M virt -cpu max,pauth-impdef=on -smp 2 -m 1024 -nographic -no-reboot \
+            -M virt,gic-version=3 -cpu max,pauth-impdef=on -smp 2 -m 1024 \
+            -nographic -no-reboot \
             -kernel out_kunit/arch/arm64/boot/Image \
-            -append "console=ttyAMA0 earlycon=pl011,0x09000000 panic=-1 loglevel=7" \
+            -append "console=ttyAMA0 earlycon=pl011,0x09000000 kvm-arm.mode=none nokaslr panic=-1 loglevel=7" \
             > kunit_arm64.log 2>&1 || true
 
           echo "=== AURVY ARM64 QEMU BOOT & KUNIT LOG ==="
