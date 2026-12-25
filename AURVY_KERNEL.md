@@ -7,9 +7,12 @@ Custom KMI-compatible Android 12 GKI `5.10` (`arm64`) kernel built on top of [`r
 All config overrides live in [`arch/arm64/configs/aurvy.config`](arch/arm64/configs/aurvy.config) (merged onto `gki_defconfig` via Kbuild) so upstream merges remain clean and Android 12 GKI 2.0 KMI stays intact:
 
 - **Kernel branding**: Default `LOCALVERSION=-android12-9-AurvyKernel` (preserves Android 12 KMI generation `9` release formatting for `libvintf`/`libkver` compatibility; customizable via `--localversion`).
+- **CPU Scheduler**:
+  - **BORE 5.1.0** (`CONFIG_SCHED_BORE=y`, Burst-Oriented Response Enhancer by Masahito Suzuki) ported to `5.10` using `ANDROID_KABI_USE(1..4)` in `struct sched_entity` to preserve GKI 2.0 KMI binary compatibility.
+  - Tunable via `/proc/sys/kernel/sched_burst_*` sysctls.
 - **Networking**:
-  - Default TCP congestion control: **BBR** (`CONFIG_DEFAULT_BBR=y`), with **CUBIC** and **Westwood** also built-in and selectable via `sysctl`.
-  - Default qdisc: **FQ** (`CONFIG_DEFAULT_FQ=y`) for BBR pacing, with **FQ_CODEL** and **CAKE** (`CONFIG_NET_SCH_CAKE=y`) available.
+  - Default TCP congestion control: **BBRv3** (`CONFIG_TCP_CONG_BBR3=y`, `CONFIG_DEFAULT_BBR3=y`, KMI-safe in-tree port of Google's BBRv3), with **BBRv1** (`bbr`), **CUBIC**, and **Westwood** also built-in and selectable via `sysctl`.
+  - Default qdisc: **FQ** (`CONFIG_DEFAULT_FQ=y`) for BBRv3 pacing, with **FQ_CODEL** and **CAKE** (`CONFIG_NET_SCH_CAKE=y`) available.
 - **Memory & ZRAM**:
   - Built-in crypto compression backends for stock vendor `zram.ko`: **LZO**, **LZO-RLE**, **LZ4**, **LZ4HC**, and **ZSTD** (`CONFIG_CRYPTO_LZO`, `CONFIG_CRYPTO_LZ4`, `CONFIG_CRYPTO_LZ4HC`, `CONFIG_CRYPTO_ZSTD`) — keeps GKI KMI intact without colliding with vendor `zram.ko` / `zsmalloc.ko`.
   - Proactive cold-page reclamation via **DAMON Reclaim**, **Cleancache**, and **Read-Only THP for FS**.

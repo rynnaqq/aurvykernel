@@ -5,4 +5,4 @@
 \____|__  /____/ |__|    \_/    |___||__|  |__|    \_/  |___|____/
         \/
                 AurvyKernel :: Android 12 GKI 5.10
-                BBR + FQ | ZRAM LZ4/LZ4HC/ZSTD/LZO | KMI-Safe
+                BORE 5.1.0 | BBRv3 + FQ | ZRAM LZ4/ZSTD/LZO | KMI-Safe
