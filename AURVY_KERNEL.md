@@ -52,7 +52,7 @@ Push this repository to your own GitHub remote:
 
 ```bash
 git remote add origin https://github.com/rynnaqq/aurvykernel.git
-git push -u origin android12-5.10
+git push -u origin main
 ```
 
 [`.github/workflows/build.yml`](.github/workflows/build.yml) automatically builds the kernel with cached kernel.org LLVM `23.1.3` + `ccache`, enforces GKI KMI CRC verification, and uploads the AnyKernel3 zip as an artifact (and creates a GitHub Release on `v*` tags or manual `workflow_dispatch` with `publish_release: true`).
