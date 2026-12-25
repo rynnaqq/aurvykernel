@@ -170,7 +170,7 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload AnyKernel3 & Gaming Pack artifacts
+      - name: Upload AnyKernel3 artifact
         uses: actions/upload-artifact@v4
         with:
           name: AurvyKernel-${{ inputs.lto || 'thin' }}-${{ github.run_number }}

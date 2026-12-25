@@ -19,9 +19,7 @@ All config overrides live in [`arch/arm64/configs/aurvy.config`](arch/arm64/conf
   - Proactive cold-page reclamation via **DAMON Reclaim**, **Cleancache**, and **Read-Only THP for FS**.
 - **Storage I/O**: ADIOS (default), BFQ (with cgroup support), and Kyber I/O schedulers enabled.
 - **Gaming Peripherals & Wired Networking**: Built-in `/dev/input/js*` joystick API (`CONFIG_INPUT_JOYDEV=y`) for emulators & gamepads, force-feedback (`INPUT_FF_MEMLESS`), PlayStation/Xbox/Nintendo/Logitech/Corsair/SteelSeries/Asus HID drivers, and USB-C Gigabit Ethernet adapters (RTL8152, AX88179, AQC111, LAN78XX, SMSC95XX).
-- **Packaging**:
-  - Universal GKI 2.0 **AnyKernel3** flashable zip (`anykernel/anykernel.sh`) using `split_boot` + `flash_boot` so only the kernel `Image` is swapped while keeping existing ramdisks (`init_boot`, Magisk, KernelSU) untouched.
-  - Companion **AurvyKernel Gaming & Stability Pack** (`packages/aurvy-gaming-module/`, packaged as `dist/AurvyKernel-Gaming-Pack-*.zip`) for Magisk / KernelSU / APatch with runtime profile switcher (`su -c aurvy-tune gaming|balanced|battery|status`).
+- **Packaging**: Universal GKI 2.0 **AnyKernel3** flashable zip (`anykernel/anykernel.sh`) using `split_boot` + `flash_boot` so only the kernel `Image` is swapped while keeping existing ramdisks (`init_boot`, Magisk, KernelSU) untouched.
 
 ## Local Build
 
@@ -49,7 +47,6 @@ sudo pacman -S --needed bc bison flex clang lld llvm make perl python ccache zip
 
 Outputs are placed in `dist/`:
 - `AurvyKernel-5.10.*.zip` — AnyKernel3 flashable kernel zip
-- `AurvyKernel-Gaming-Pack-*.zip` — Companion Magisk / KernelSU / APatch gaming & stability tuning module (`su -c aurvy-tune gaming|balanced|battery|status`)
 - `*.sha256` — SHA-256 checksums
 - `Image` — Raw arm64 kernel image
 - `defconfig` & `BUILD_INFO.txt` — Resolved minimal defconfig and build metadata
