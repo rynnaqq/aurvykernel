@@ -2907,7 +2907,7 @@ static int __net_init tcp_sk_init(struct net *net)
 #ifdef CONFIG_AURVY_NET_TUNING
 	net->ipv4.sysctl_tcp_fin_timeout = 30 * HZ;
 	net->ipv4.sysctl_tcp_mtu_probing = 1;
-	net->ipv4.sysctl_tcp_no_metrics_save = 1;
+	net->ipv4.sysctl_tcp_nometrics_save = 1;
 #else
 	net->ipv4.sysctl_tcp_fin_timeout = TCP_FIN_TIMEOUT;
 #endif
