@@ -7,8 +7,9 @@ Custom KMI-compatible Android 12 GKI `5.10` (`arm64`) kernel built on top of [`r
 All config overrides live in [`arch/arm64/configs/aurvy.config`](arch/arm64/configs/aurvy.config) (merged onto `gki_defconfig` via Kbuild) so upstream merges remain clean and Android 12 GKI 2.0 KMI stays intact:
 
 - **Kernel branding**: Default `LOCALVERSION=-android12-9-AurvyKernel` (preserves Android 12 KMI generation `9` release formatting for `libvintf`/`libkver` compatibility; customizable via `--localversion`).
-- **CPU Scheduler**:
+- **CPU Scheduler & Power Efficiency**:
   - **BORE 5.1.0** (`CONFIG_SCHED_BORE=y`, Burst-Oriented Response Enhancer by Masahito Suzuki) ported to `5.10` using `ANDROID_KABI_USE(1..4)` in `struct sched_entity` to preserve GKI 2.0 KMI binary compatibility.
+  - Full EAS compatibility across `schedutil`, `schedhorizon`, and `reflex` CPUFreq governors; `TEO` CPUIdle governor active by default (`rating=30`); power-efficient unbound workqueues enabled (`CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y`) to consolidate housekeeping onto efficient little cores.
   - Tunable via `/proc/sys/kernel/sched_burst_*` sysctls.
 - **Networking**:
   - Default TCP congestion control: **BBRv3** (`CONFIG_TCP_CONG_BBR3=y`, `CONFIG_DEFAULT_BBR3=y`, KMI-safe in-tree port of Google's BBRv3), with **BBRv1** (`bbr`), **CUBIC**, **Westwood**, and **Veno** also built-in and selectable via `sysctl`.
@@ -17,7 +18,7 @@ All config overrides live in [`arch/arm64/configs/aurvy.config`](arch/arm64/conf
   - Built-in crypto compression backends for stock vendor `zram.ko`: **LZO**, **LZO-RLE**, **LZ4**, **LZ4HC**, and **ZSTD** (`CONFIG_CRYPTO_LZO`, `CONFIG_CRYPTO_LZ4`, `CONFIG_CRYPTO_LZ4HC`, `CONFIG_CRYPTO_ZSTD`) — keeps GKI KMI intact without colliding with vendor `zram.ko` / `zsmalloc.ko`.
   - Disables mandatory per-allocation page/slab zeroing by default (`# CONFIG_INIT_ON_ALLOC_DEFAULT_ON is not set`) for lower syscall/GPU-buffer latency and steadier 1% low frame times while preserving `CFI_CLANG`, `SHADOW_CALL_STACK`, `HARDENED_USERCOPY`, and `SLAB_FREELIST_HARDENED` (re-enableable via `init_on_alloc=1`).
   - Proactive cold-page reclamation via **DAMON Reclaim**, **Cleancache**, and **Read-Only THP for FS**.
-- **Storage I/O**: ADIOS (default), BFQ (with cgroup support), and Kyber I/O schedulers enabled.
+- **Storage I/O**: ADIOS (default), BFQ (with cgroup support), and Kyber I/O schedulers enabled, plus KMI-safe block writeback throttling (`CONFIG_BLK_WBT=y`, `CONFIG_BLK_WBT_MQ=y` via `ANDROID_KABI_USE` in `struct request`) to keep foreground reads responsive on eMMC 5.1 and UFS 2.x storage.
 - **Gaming Peripherals & Wired Networking**: Built-in `/dev/input/js*` joystick API (`CONFIG_INPUT_JOYDEV=y`) for emulators & gamepads, force-feedback (`INPUT_FF_MEMLESS`), PlayStation/Xbox/Nintendo/Logitech/Corsair/SteelSeries/Asus HID drivers, and USB-C Gigabit Ethernet adapters (RTL8152, AX88179, AQC111, LAN78XX, SMSC95XX).
 - **Packaging**: Universal GKI 2.0 **AnyKernel3** flashable zip (`anykernel/anykernel.sh`) using `split_boot` + `flash_boot` so only the kernel `Image` is swapped while keeping existing ramdisks (`init_boot`, Magisk, KernelSU) untouched.
 

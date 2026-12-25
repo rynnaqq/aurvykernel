@@ -208,7 +208,7 @@ struct request {
 	/* Time that I/O was submitted to the device. */
 	u64 io_start_time_ns;
 
-#ifdef CONFIG_BLK_WBT
+#if defined(CONFIG_BLK_WBT) && !defined(CONFIG_ANDROID_KABI_RESERVE)
 	unsigned short wbt_flags;
 #endif
 	/*
@@ -253,7 +253,11 @@ struct request {
 	rq_end_io_fn *end_io;
 	void *end_io_data;
 
+#if defined(CONFIG_BLK_WBT) && defined(CONFIG_ANDROID_KABI_RESERVE)
+	ANDROID_KABI_USE(1, unsigned short wbt_flags);
+#else
 	ANDROID_KABI_RESERVE(1);
+#endif
 };
 
 static inline bool blk_op_is_scsi(unsigned int op)
