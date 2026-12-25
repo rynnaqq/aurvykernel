@@ -466,3 +466,13 @@ config HAVE_CBPF_JIT
 # Extended BPF JIT (eBPF)
 config HAVE_EBPF_JIT
 	bool
+
+config AURVY_NET_TUNING
+	bool "AURVY Network Engine mobile TCP/backlog defaults"
+	depends on INET
+	default n
+	help
+	  Applies measured, Android-safe initial sysctl defaults for TCP Fast
+	  Open (client+server), blackhole-triggered MTU probing, BBR-friendly
+	  tcp_no_metrics_save=1, 30s FIN timeout, and moderate SYN/netdev
+	  backlogs. All parameters remain runtime-configurable via sysctl.

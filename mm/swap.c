@@ -1310,11 +1310,23 @@ void __init swap_setup(void)
 {
 	unsigned long megs = totalram_pages() >> (20 - PAGE_SHIFT);
 
+#ifdef CONFIG_AURVY_VM_TUNING
+	/*
+	 * Android swap is overwhelmingly ZRAM (in-RAM compressed block device)
+	 * where multi-page swap readahead (page_cluster=3 -> 8 pages) wastes
+	 * CPU cycles decompressing unused neighbor pages on random page faults.
+	 * Defaulting to 0 eliminates wasted ZRAM decompression while remaining
+	 * runtime-configurable via /proc/sys/vm/page-cluster.
+	 */
+	(void)megs;
+	page_cluster = 0;
+#else
 	/* Use a smaller cluster for small-memory machines */
 	if (megs < 16)
 		page_cluster = 2;
 	else
 		page_cluster = 3;
+#endif
 	/*
 	 * Right now other parts of the system means that we
 	 * _really_ don't want to cluster much more

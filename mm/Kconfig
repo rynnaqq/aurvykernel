@@ -901,4 +901,13 @@ source "mm/damon/Kconfig"
 config KMAP_LOCAL
 	bool
 
+config AURVY_VM_TUNING
+	bool "AURVY Smart Memory Engine defaults (ZRAM-aware swap readahead)"
+	depends on SWAP
+	default n
+	help
+	  Sets initial page_cluster=0 in swap_setup() to avoid decompressing
+	  7 unused neighbor ZRAM pages per swap fault on Android devices.
+	  Still runtime-configurable via /proc/sys/vm/page-cluster.
+
 endmenu

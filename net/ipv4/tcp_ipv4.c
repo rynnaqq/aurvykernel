@@ -2904,7 +2904,13 @@ static int __net_init tcp_sk_init(struct net *net)
 	net->ipv4.sysctl_tcp_retries1 = TCP_RETR1;
 	net->ipv4.sysctl_tcp_retries2 = TCP_RETR2;
 	net->ipv4.sysctl_tcp_orphan_retries = 0;
+#ifdef CONFIG_AURVY_NET_TUNING
+	net->ipv4.sysctl_tcp_fin_timeout = 30 * HZ;
+	net->ipv4.sysctl_tcp_mtu_probing = 1;
+	net->ipv4.sysctl_tcp_no_metrics_save = 1;
+#else
 	net->ipv4.sysctl_tcp_fin_timeout = TCP_FIN_TIMEOUT;
+#endif
 	net->ipv4.sysctl_tcp_notsent_lowat = UINT_MAX;
 	net->ipv4.sysctl_tcp_tw_reuse = 2;
 	net->ipv4.sysctl_tcp_no_ssthresh_metrics_save = 1;
@@ -2913,7 +2919,11 @@ static int __net_init tcp_sk_init(struct net *net)
 	net->ipv4.tcp_death_row.sysctl_max_tw_buckets = cnt / 2;
 	net->ipv4.tcp_death_row.hashinfo = &tcp_hashinfo;
 
+#ifdef CONFIG_AURVY_NET_TUNING
+	net->ipv4.sysctl_max_syn_backlog = max(512, cnt / 128);
+#else
 	net->ipv4.sysctl_max_syn_backlog = max(128, cnt / 128);
+#endif
 	net->ipv4.sysctl_tcp_sack = 1;
 	net->ipv4.sysctl_tcp_window_scaling = 1;
 	net->ipv4.sysctl_tcp_timestamps = 1;
@@ -2953,7 +2963,11 @@ static int __net_init tcp_sk_init(struct net *net)
 	net->ipv4.sysctl_tcp_comp_sack_delay_ns = NSEC_PER_MSEC;
 	net->ipv4.sysctl_tcp_comp_sack_slack_ns = 100 * NSEC_PER_USEC;
 	net->ipv4.sysctl_tcp_comp_sack_nr = 44;
+#ifdef CONFIG_AURVY_NET_TUNING
+	net->ipv4.sysctl_tcp_fastopen = TFO_CLIENT_ENABLE | TFO_SERVER_ENABLE;
+#else
 	net->ipv4.sysctl_tcp_fastopen = TFO_CLIENT_ENABLE;
+#endif
 	spin_lock_init(&net->ipv4.tcp_fastopen_ctx_lock);
 	net->ipv4.sysctl_tcp_fastopen_blackhole_timeout = 0;
 	atomic_set(&net->ipv4.tfo_active_disable_times, 0);
