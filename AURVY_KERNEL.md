@@ -1,0 +1,65 @@
+# AurvyKernel (Android 12 GKI 5.10)
+
+Custom KMI-compatible Android 12 GKI `5.10` (`arm64`) kernel built on top of [`ramabondanp/android_kernel_common-5.10`](https://github.com/ramabondanp/android_kernel_common-5.10) (`android12-5.10`).
+
+## Customizations
+
+All config overrides live in [`arch/arm64/configs/aurvy.config`](arch/arm64/configs/aurvy.config) (merged onto `gki_defconfig` via Kbuild) so upstream merges remain clean and Android 12 GKI 2.0 KMI stays intact:
+
+- **Kernel branding**: Default `LOCALVERSION=-android12-9-AurvyKernel` (preserves Android 12 KMI generation `9` release formatting for `libvintf`/`libkver` compatibility; customizable via `--localversion`).
+- **Networking**:
+  - Default TCP congestion control: **BBR** (`CONFIG_DEFAULT_BBR=y`), with **CUBIC** and **Westwood** also built-in and selectable via `sysctl`.
+  - Default qdisc: **FQ** (`CONFIG_DEFAULT_FQ=y`) for BBR pacing, with **FQ_CODEL** and **CAKE** (`CONFIG_NET_SCH_CAKE=y`) available.
+- **Memory & ZRAM**:
+  - Built-in crypto compression backends for stock vendor `zram.ko`: **LZO**, **LZO-RLE**, **LZ4**, **LZ4HC**, and **ZSTD** (`CONFIG_CRYPTO_LZO`, `CONFIG_CRYPTO_LZ4`, `CONFIG_CRYPTO_LZ4HC`, `CONFIG_CRYPTO_ZSTD`) — keeps GKI KMI intact without colliding with vendor `zram.ko` / `zsmalloc.ko`.
+  - Proactive cold-page reclamation via **DAMON Reclaim**, **Cleancache**, and **Read-Only THP for FS**.
+- **Storage I/O**: ADIOS, BFQ (with cgroup support), and Kyber I/O schedulers enabled.
+- **Packaging**: Universal GKI 2.0 **AnyKernel3** flashable zip (`anykernel/anykernel.sh`) using `split_boot` + `flash_boot` so only the kernel `Image` is swapped while keeping existing ramdisks (`init_boot`, Magisk, KernelSU) untouched.
+
+## Local Build
+
+### Prerequisites (Arch / CachyOS)
+
+```bash
+sudo pacman -S --needed bc bison flex clang lld llvm make perl python ccache zip xz git
+```
+
+### Build & Package
+
+```bash
+# Default: ThinLTO, system LLVM (or auto-downloads kernel.org LLVM 23.1.3), KMI check, AnyKernel3 zip
+./build.sh
+
+# Fast local test build without LTO (lower RAM usage)
+./build.sh --lto none
+
+# FullLTO release build using upstream kernel.org LLVM 23.1.3
+./build.sh --toolchain download --lto full --version-tag r1
+
+# Custom LOCALVERSION
+./build.sh --localversion "-android12-9-AurvyKernel-r1"
+```
+
+Outputs are placed in `dist/`:
+- `AurvyKernel-*.zip` — AnyKernel3 flashable zip
+- `AurvyKernel-*.zip.sha256` — SHA-256 checksums
+- `Image` — Raw arm64 kernel image
+- `defconfig` & `BUILD_INFO.txt` — Resolved minimal defconfig and build metadata
+
+## GitHub Actions
+
+Push this repository to your own GitHub remote:
+
+```bash
+git remote add origin https://github.com/rynnaqq/aurvykernel.git
+git push -u origin android12-5.10
+```
+
+[`.github/workflows/build.yml`](.github/workflows/build.yml) automatically builds the kernel with cached kernel.org LLVM `23.1.3` + `ccache`, enforces GKI KMI CRC verification, and uploads the AnyKernel3 zip as an artifact (and creates a GitHub Release on `v*` tags or manual `workflow_dispatch` with `publish_release: true`).
+
+## Syncing Upstream Updates
+
+```bash
+git fetch upstream android12-5.10
+git merge upstream/android12-5.10
+```
