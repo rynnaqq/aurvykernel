@@ -231,11 +231,15 @@ jobs:
           fi
 
           {
-            echo "## AurvyKernel (Android 12 GKI 5.10)"
+            echo "## AurvyKernelGoBrrrr (Android 12 GKI 5.10)"
             echo ""
-            echo "Choose the variant that matches your root setup:"
-            echo "- **Vanilla** (\`AurvyKernel-*-Vanilla-*.zip\`): Clean GKI 2.0 kernel with no built-in root — patchable with Magisk, BakaSU LKM, KernelSU / KSU-Next / SukiSU LKM, or APatch."
-            echo "- **BakaSU** (\`AurvyKernel-*-BakaSU-*.zip\`): BakaSU built-in via GKI 2.0 tracepoint hooks — flash directly for instant root without patching \`boot.img\`."
+            echo "KMI-verified Android 12 GKI 2.0 (\`arm64\`) performance & stability kernel with **BORE 5.1.0**, **TCP BBRv3 + FQ**, **KMI-safe RCU_LAZY**, **ADIOS + CoDel WBT**, and **ARM64 CE/NEON Hardware Crypto**."
+            echo ""
+            echo "### Choose Your Variant"
+            echo "| Variant | Zip Pattern | Best For |"
+            echo "|---|---|---|"
+            echo "| **Vanilla** | \`AurvyKernel-*-Vanilla-*.zip\` | Clean GKI 2.0 kernel (no built-in root) — patch with Magisk, BakaSU LKM, KernelSU / KSU-Next / SukiSU LKM, or APatch |"
+            echo "| **BakaSU + SUSFS v2.4.0** | \`AurvyKernel-*-BakaSU-*.zip\` | Built-in BakaSU root + SUSFS v2.4.0 hiding (mount/path/kstat/maps/kallsyms) — flash directly, no \`boot.img\` patching needed |"
             echo ""
             for info in release-assets/BUILD_INFO-*.txt; do
               [[ -f "$info" ]] || continue

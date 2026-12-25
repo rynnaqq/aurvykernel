@@ -6,5 +6,5 @@
 ===========================================
   AurvyKernelGoBrrrr :: Android 12 GKI 5.10
   Variant : @VARIANT@
-  Stack   : BORE 5.1.0 | BBRv3 + FQ | KMI
+  Stack   : BORE | BBRv3 | RCU_LAZY | CE
 ===========================================

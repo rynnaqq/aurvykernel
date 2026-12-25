@@ -1,150 +1,71 @@
-# How do I submit patches to Android Common Kernels
+<div align="center">
 
-1. BEST: Make all of your changes to upstream Linux. If appropriate, backport to the stable releases.
-   These patches will be merged automatically in the corresponding common kernels. If the patch is already
-   in upstream Linux, post a backport of the patch that conforms to the patch requirements below.
-   - Do not send patches upstream that contain only symbol exports. To be considered for upstream Linux,
-additions of `EXPORT_SYMBOL_GPL()` require an in-tree modular driver that uses the symbol -- so include
-the new driver or changes to an existing driver in the same patchset as the export.
-   - When sending patches upstream, the commit message must contain a clear case for why the patch
-is needed and beneficial to the community. Enabling out-of-tree drivers or functionality is not
-not a persuasive case.
-
-2. LESS GOOD: Develop your patches out-of-tree (from an upstream Linux point-of-view). Unless these are
-   fixing an Android-specific bug, these are very unlikely to be accepted unless they have been
-   coordinated with kernel-team@android.com. If you want to proceed, post a patch that conforms to the
-   patch requirements below.
-
-# Common Kernel patch requirements
-
-- All patches must conform to the Linux kernel coding standards and pass `script/checkpatch.pl`
-- Patches shall not break gki_defconfig or allmodconfig builds for arm, arm64, x86, x86_64 architectures
-(see  https://source.android.com/setup/build/building-kernels)
-- If the patch is not merged from an upstream branch, the subject must be tagged with the type of patch:
-`UPSTREAM:`, `BACKPORT:`, `FROMGIT:`, `FROMLIST:`, or `ANDROID:`.
-- All patches must have a `Change-Id:` tag (see https://gerrit-review.googlesource.com/Documentation/user-changeid.html)
-- If an Android bug has been assigned, there must be a `Bug:` tag.
-- All patches must have a `Signed-off-by:` tag by the author and the submitter
-
-Additional requirements are listed below based on patch type
-
-## Requirements for backports from mainline Linux: `UPSTREAM:`, `BACKPORT:`
-
-- If the patch is a cherry-pick from Linux mainline with no changes at all
-    - tag the patch subject with `UPSTREAM:`.
-    - add upstream commit information with a `(cherry picked from commit ...)` line
-    - Example:
-        - if the upstream commit message is
-```
-        important patch from upstream
-
-        This is the detailed description of the important patch
-
-        Signed-off-by: Fred Jones <fred.jones@foo.org>
-```
->- then Joe Smith would upload the patch for the common kernel as
-```
-        UPSTREAM: important patch from upstream
-
-        This is the detailed description of the important patch
-
-        Signed-off-by: Fred Jones <fred.jones@foo.org>
-
-        Bug: 135791357
-        Change-Id: I4caaaa566ea080fa148c5e768bb1a0b6f7201c01
-        (cherry picked from commit c31e73121f4c1ec41143423ac6ce3ce6dafdcec1)
-        Signed-off-by: Joe Smith <joe.smith@foo.org>
+```text
+     ___     __  __  ____   _    __ __  __
+    /   |   / / / / / __ \ | |  / / \ \/ /
+   / /| |  / / / / / /_/ / | | / /   \  / 
+  / ___ | / /_/ / / _, _/  | |/ /    / /  
+ /_/  |_| \____/ /_/ |_|   |___/    /_/   
 ```
 
-- If the patch requires any changes from the upstream version, tag the patch with `BACKPORT:`
-instead of `UPSTREAM:`.
-    - use the same tags as `UPSTREAM:`
-    - add comments about the changes under the `(cherry picked from commit ...)` line
-    - Example:
-```
-        BACKPORT: important patch from upstream
+# AurvyKernelGoBrrrr — Android 12 GKI 5.10
 
-        This is the detailed description of the important patch
+[![Build AurvyKernel](https://github.com/rynnaqq/aurvykernel/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/rynnaqq/aurvykernel/actions/workflows/build.yml)
+![Linux 5.10 GKI](https://img.shields.io/badge/Android%2012%20GKI-5.10.272%20arm64-3DDC84?logo=android&logoColor=white)
+![KMI Verified](https://img.shields.io/badge/GKI%202.0%20KMI-0%20CRC%20Mismatches-007EC6)
+![Tested On](https://img.shields.io/badge/Tested-MediaTek%20Helio%20G99%20(MT6789)-orange)
 
-        Signed-off-by: Fred Jones <fred.jones@foo.org>
+**Performance-first, stability-verified Android 12 GKI 2.0 (`5.10`) kernel** built on [`ramabondanp/android_kernel_common-5.10`](https://github.com/ramabondanp/android_kernel_common-5.10).  
+Strict `android/abi_gki_aarch64.xml` KMI compliance is enforced on every build so OEM vendor modules (`mali_kbase`, `ged`, `wlan_drv_gen4m`, `zram`, `ufs_mediatek_mod`, camera, fingerprint) load cleanly.
 
-        Bug: 135791357
-        Change-Id: I4caaaa566ea080fa148c5e768bb1a0b6f7201c01
-        (cherry picked from commit c31e73121f4c1ec41143423ac6ce3ce6dafdcec1)
-        [joe: Resolved minor conflict in drivers/foo/bar.c ]
-        Signed-off-by: Joe Smith <joe.smith@foo.org>
-```
+</div>
 
-## Requirements for other backports: `FROMGIT:`, `FROMLIST:`,
+---
 
-- If the patch has been merged into an upstream maintainer tree, but has not yet
-been merged into Linux mainline
-    - tag the patch subject with `FROMGIT:`
-    - add info on where the patch came from as `(cherry picked from commit <sha1> <repo> <branch>)`. This
-must be a stable maintainer branch (not rebased, so don't use `linux-next` for example).
-    - if changes were required, use `BACKPORT: FROMGIT:`
-    - Example:
-        - if the commit message in the maintainer tree is
-```
-        important patch from upstream
+## Kernel Variants
 
-        This is the detailed description of the important patch
+Every CI run builds **both** KMI-safe variants in parallel from the same tuned base:
 
-        Signed-off-by: Fred Jones <fred.jones@foo.org>
-```
->- then Joe Smith would upload the patch for the common kernel as
-```
-        FROMGIT: important patch from upstream
+| Variant | Zip Pattern | Root Support | Best For |
+|---|---|---|---|
+| **Vanilla** | `AurvyKernel-5.10.*-Vanilla-*.zip` | Clean (`CONFIG_KSU=n`, `CONFIG_KSU_SUSFS=n`) | Users patching with **Magisk**, **BakaSU LKM**, **KernelSU / KSU-Next / SukiSU LKM**, or **APatch** |
+| **BakaSU + SUSFS v2.4.0** | `AurvyKernel-5.10.*-BakaSU-*.zip` | Built-in [`BakaSU`](https://github.com/Baka-SU/BakaSU) + [`SUSFS v2.4.0`](https://gitlab.com/simonpunk/susfs4ksu) | Flash-and-go root with kernel-level hiding (paths, mounts, kstat, maps, `/proc/kallsyms`) — **no `boot.img` patching required** |
 
-        This is the detailed description of the important patch
+---
 
-        Signed-off-by: Fred Jones <fred.jones@foo.org>
+## Key Features (Zero Placebo, 100% KMI-Safe)
 
-        Bug: 135791357
-        (cherry picked from commit 878a2fd9de10b03d11d2f622250285c7e63deace
-         https://git.kernel.org/pub/scm/linux/kernel/git/foo/bar.git test-branch)
-        Change-Id: I4caaaa566ea080fa148c5e768bb1a0b6f7201c01
-        Signed-off-by: Joe Smith <joe.smith@foo.org>
-```
+- **CPU Scheduler & EAS**:
+  - **BORE 5.1.0** (`CONFIG_SCHED_BORE=y`, Burst-Oriented Response Enhancer by Masahito Suzuki) packed via `ANDROID_KABI_USE(1..4)` in `struct sched_entity` for responsive UI/touch and steadier gaming frame times.
+  - Full EAS compatibility across `schedutil`, `schedhorizon`, and `reflex` governors; `TEO` CPUIdle governor active by default (`rating=30`).
+  - **Power-Efficient Workqueues** (`CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y`) consolidate background housekeeping onto efficient little cores.
+- **Standby Battery — KMI-Safe `RCU_LAZY`**:
+  - `CONFIG_RCU_NOCB_CPU_DEFAULT_ALL=y` + `CONFIG_RCU_LAZY=y` batches non-urgent async memory-freeing RCU callbacks (`dentry`, `inode`, `file`, `cred`, `task_struct`) for up to 5 seconds during idle while keeping `call_rcu()` and vendor module callbacks 100% non-lazy. Flushes immediately on callback bursts, urgent RCU work, `rcu_barrier()`, or memory pressure (`rcutree.jiffies_till_flush`, `rcutree.rcu_lazy_enable`).
+- **Networking**:
+  - **TCP BBRv3** (`CONFIG_DEFAULT_BBR3=y`) + **FQ** pacing qdisc (`CONFIG_DEFAULT_FQ=y`) by default, with `bbr`, `cubic`, `westwood`, `veno`, `fq_codel`, `cake`, and `fq_pie` available.
+  - IPv4 `TTL` and IPv6 `HL` netfilter targets enabled (`CONFIG_IP_NF_TARGET_TTL=y`, `CONFIG_IP6_NF_TARGET_HL=y`).
+- **ARM64 Hardware Crypto & NEON Acceleration**:
+  - Enables ARMv8 Crypto Extensions & NEON assembly (`CHACHA20_NEON`, `POLY1305_NEON`, `NHPOLY1305_NEON`, `AES_ARM64_CE_CCM`, `GHASH_ARM64_CE`, `SHA1/SHA512_ARM64_CE`, `CRCT10DIF_ARM64_CE`) to accelerate WireGuard VPN, Wi-Fi WPA2/WPA3 (AES-CCM), TLS, and storage encryption at lower CPU power.
+- **Memory & Storage I/O**:
+  - Built-in crypto backends (`LZO`, `LZO-RLE`, `LZ4`, `LZ4HC`, `ZSTD`) for stock vendor `zram.ko` without breaking KMI.
+  - Low-jitter page allocation (`# CONFIG_INIT_ON_ALLOC_DEFAULT_ON is not set`, overridable via `init_on_alloc=1`) while keeping `CFI_CLANG`, `SHADOW_CALL_STACK`, `HARDENED_USERCOPY`, and `SLAB_FREELIST_HARDENED` enabled.
+  - **ADIOS** (default), **BFQ**, and **Kyber** I/O schedulers + KMI-safe **CoDel Writeback Throttling** (`CONFIG_BLK_WBT=y`, `CONFIG_BLK_WBT_MQ=y` via `ANDROID_KABI_USE` in `struct request`) to keep foreground app/game reads smooth on UFS 2.x and eMMC 5.1.
+- **Peripherals & Packaging**:
+  - `/dev/input/js*` joystick API (`INPUT_JOYDEV`), PlayStation/Xbox/Nintendo/Logitech/Corsair/SteelSeries/Asus HID drivers, and USB-C Gigabit Ethernet adapters.
+  - Universal GKI 2.0 **AnyKernel3** zip (`split_boot` + `flash_boot`) swaps only the kernel `Image` without unpacking or breaking your ramdisk.
 
+---
 
-- If the patch has been submitted to LKML, but not accepted into any maintainer tree
-    - tag the patch subject with `FROMLIST:`
-    - add a `Link:` tag with a link to the submittal on lore.kernel.org
-    - add a `Bug:` tag with the Android bug (required for patches not accepted into
-a maintainer tree)
-    - if changes were required, use `BACKPORT: FROMLIST:`
-    - Example:
-```
-        FROMLIST: important patch from upstream
+## Flashing
 
-        This is the detailed description of the important patch
+1. **Back up your stock `boot.img`** before flashing.
+2. Download either **`AurvyKernel-Vanilla-*`** or **`AurvyKernel-BakaSU-*`** from [Actions](https://github.com/rynnaqq/aurvykernel/actions) or [Releases](https://github.com/rynnaqq/aurvykernel/releases).
+3. Flash the `.zip` in recovery or a kernel flasher app (Horizon Kernel Flasher, Franco Kernel Manager, etc.) and reboot.
+   - **BakaSU + SUSFS zip**: Root is active immediately after reboot; manage via your BakaSU Manager app (and install the SUSFS module if you want custom path/uname/mount rules).
+   - **Vanilla zip**: Ready to patch with Magisk, BakaSU LKM, KernelSU / KSU-Next / SukiSU LKM, or APatch.
 
-        Signed-off-by: Fred Jones <fred.jones@foo.org>
+---
 
-        Bug: 135791357
-        Link: https://lore.kernel.org/lkml/20190619171517.GA17557@someone.com/
-        Change-Id: I4caaaa566ea080fa148c5e768bb1a0b6f7201c01
-        Signed-off-by: Joe Smith <joe.smith@foo.org>
-```
+## Building Locally
 
-## Requirements for Android-specific patches: `ANDROID:`
-
-- If the patch is fixing a bug to Android-specific code
-    - tag the patch subject with `ANDROID:`
-    - add a `Fixes:` tag that cites the patch with the bug
-    - Example:
-```
-        ANDROID: fix android-specific bug in foobar.c
-
-        This is the detailed description of the important fix
-
-        Fixes: 1234abcd2468 ("foobar: add cool feature")
-        Change-Id: I4caaaa566ea080fa148c5e768bb1a0b6f7201c01
-        Signed-off-by: Joe Smith <joe.smith@foo.org>
-```
-
-- If the patch is a new feature
-    - tag the patch subject with `ANDROID:`
-    - add a `Bug:` tag with the Android bug (required for android-specific features)
-
+See [`AURVY_KERNEL.md`](AURVY_KERNEL.md) for local toolchain setup, build flags (`--variant vanilla|bakasu|both`, `--lto thin|full|none`, `--build-id`), and upstream sync instructions.

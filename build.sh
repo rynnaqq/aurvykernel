@@ -296,7 +296,7 @@ variant_label() {
 variant_banner() {
     case "$1" in
         vanilla) echo "Vanilla (Root-Patchable)" ;;
-        bakasu)  echo "BakaSU Built-in" ;;
+        bakasu)  echo "BakaSU + SUSFS v2.4.0" ;;
         *)       echo "$1" ;;
     esac
 }
@@ -386,17 +386,17 @@ configure_kernel() {
     make "${MAKE_ARGS[@]}" olddefconfig savedefconfig
 
     if [[ "$v" == "vanilla" ]]; then
-        if grep -q '^CONFIG_KSU=' "$out_dir/.config"; then
-            log_err "Vanilla build error: CONFIG_KSU is still enabled in $out_dir/.config!"
+        if grep -q '^CONFIG_KSU=' "$out_dir/.config" || grep -q '^CONFIG_KSU_SUSFS=' "$out_dir/.config"; then
+            log_err "Vanilla build error: CONFIG_KSU or CONFIG_KSU_SUSFS is still enabled in $out_dir/.config!"
             exit 1
         fi
-        log_info "Verified Vanilla config: CONFIG_KSU is disabled (clean root-patchable GKI)."
+        log_info "Verified Vanilla config: CONFIG_KSU & CONFIG_KSU_SUSFS disabled (clean root-patchable GKI)."
     else
-        if ! grep -q '^CONFIG_KSU=y$' "$out_dir/.config" || ! grep -q '^CONFIG_KSU_TRACEPOINT_HOOK=y$' "$out_dir/.config"; then
-            log_err "BakaSU build error: CONFIG_KSU / CONFIG_KSU_TRACEPOINT_HOOK missing in $out_dir/.config!"
+        if ! grep -q '^CONFIG_KSU=y$' "$out_dir/.config" || ! grep -q '^CONFIG_KSU_SUSFS=y$' "$out_dir/.config"; then
+            log_err "BakaSU build error: CONFIG_KSU / CONFIG_KSU_SUSFS missing in $out_dir/.config!"
             exit 1
         fi
-        log_info "Verified BakaSU config: CONFIG_KSU=y with tracepoint syscall redirect hooks."
+        log_info "Verified BakaSU config: CONFIG_KSU=y with SUSFS v2.4.0 inline hooks."
     fi
 }
 
@@ -534,18 +534,19 @@ package_anykernel() {
     rm -rf "$stage_dir/.git" "$stage_dir/.gitignore" "$stage_dir/README.md"
 
     cp -f "$SCRIPT_DIR/anykernel/anykernel.sh" "$stage_dir/anykernel.sh"
+    local escaped_banner="${v_banner//&/\\&}"
+    escaped_banner="${escaped_banner//\//\\/}"
     if [[ -f "$SCRIPT_DIR/anykernel/banner" ]]; then
         cp -f "$SCRIPT_DIR/anykernel/banner" "$stage_dir/banner"
-        local escaped_banner="${v_banner//&/\\&}"
-        escaped_banner="${escaped_banner//\//\\/}"
         sed -i "s/@VARIANT@/${escaped_banner}/g" "$stage_dir/banner"
     fi
     cp -f "$image_path" "$stage_dir/Image"
 
-    # Inject exact built kernel release string into AnyKernel3 banner/string
+    # Inject exact built kernel release string and variant into AnyKernel3 script
     local escaped_uts="${uts_release//&/\\&}"
     escaped_uts="${escaped_uts//\//\\/}"
-    sed -i "s/^kernel\.string=.*/kernel.string=AurvyKernel ${v_label} (${escaped_uts})/" "$stage_dir/anykernel.sh"
+    sed -i "s/^kernel\.string=.*/kernel.string=AurvyKernelGoBrrrr ${v_label} (${escaped_uts})/" "$stage_dir/anykernel.sh"
+    sed -i "s/@KERNEL_RELEASE@/${escaped_uts}/g; s/@VARIANT@/${escaped_banner}/g" "$stage_dir/anykernel.sh"
 
     local zip_path="$dist_abs/$zip_name"
     rm -f "$zip_path"
@@ -567,7 +568,7 @@ package_anykernel() {
 
     local root_desc="Vanilla (no built-in root; patchable with Magisk / KernelSU / BakaSU LKM / APatch)"
     if [[ "$v" == "bakasu" ]]; then
-        root_desc="BakaSU Built-in (GKI 2.0 tracepoint syscall redirect + multi-manager support)"
+        root_desc="BakaSU Built-in + SUSFS v2.4.0 (inline hooks, symbol hiding, multi-manager support)"
     fi
 
     cat > "$DIST_DIR/BUILD_INFO-${v_label}.txt" <<EOF

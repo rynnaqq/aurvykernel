@@ -1,4 +1,4 @@
-# AurvyKernel (Android 12 GKI 5.10)
+# AurvyKernelGoBrrrr — Developer & Build Guide
 
 Custom KMI-compatible Android 12 GKI `5.10` (`arm64`) kernel built on top of [`ramabondanp/android_kernel_common-5.10`](https://github.com/ramabondanp/android_kernel_common-5.10) (`android12-5.10`).
 
@@ -7,32 +7,35 @@ Custom KMI-compatible Android 12 GKI `5.10` (`arm64`) kernel built on top of [`r
 AurvyKernel builds **two KMI-safe Android 12 GKI 5.10 variants** from the same tuned base ([`arch/arm64/configs/aurvy.config`](arch/arm64/configs/aurvy.config)):
 
 1. **Vanilla** (`--variant vanilla`, `AurvyKernel-*-Vanilla-*.zip`):
-   - Clean GKI 2.0 kernel (`# CONFIG_KSU is not set`) with `CONFIG_KALLSYMS_ALL=y`, `CONFIG_KPROBES=y`, `CONFIG_OVERLAY_FS=y`, `CONFIG_MODULES=y`, and strict `android12-9` KMI compatibility.
+   - Clean GKI 2.0 kernel (`# CONFIG_KSU is not set`, `# CONFIG_KSU_SUSFS is not set`) with `CONFIG_KALLSYMS_ALL=y`, `CONFIG_KPROBES=y`, `CONFIG_OVERLAY_FS=y`, `CONFIG_MODULES=y`.
    - Ready to patch with **any root manager**: Magisk, BakaSU LKM, KernelSU / KernelSU-Next / SukiSU LKM, or APatch.
-2. **BakaSU Built-in** (`--variant bakasu`, `AurvyKernel-*-BakaSU-*.zip`):
+2. **BakaSU + SUSFS v2.4.0** (`--variant bakasu`, `AurvyKernel-*-BakaSU-*.zip`):
    - Merges [`arch/arm64/configs/bakasu.config`](arch/arm64/configs/bakasu.config) on top of `aurvy.config`.
-   - Integrates [`Baka-SU/BakaSU`](https://github.com/Baka-SU/BakaSU) as a git submodule (`KernelSU/`) with `CONFIG_KSU=y`, `CONFIG_KSU_TRACEPOINT_HOOK=y` (GKI 2.0 tracepoint syscall redirect — zero manual core C hooks, KMI-safe), and `CONFIG_KSU_MULTI_MANAGER_SUPPORT=y`.
-   - Flash the AnyKernel3 zip directly to get working BakaSU root immediately with no `boot.img` patching required.
+   - Integrates [`Baka-SU/BakaSU`](https://github.com/Baka-SU/BakaSU) as a git submodule (`KernelSU/`) with [`simonpunk/susfs4ksu`](https://gitlab.com/simonpunk/susfs4ksu) v2.4.0 (`gki-android12-5.10`) inline hooks, symbol hiding (`CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y`), and multi-manager support (`CONFIG_KSU_MULTI_MANAGER_SUPPORT=y`).
+   - Flash the AnyKernel3 zip directly to get working BakaSU + SUSFS root immediately with no `boot.img` patching required.
 
 ## Customizations
 
 All shared config overrides live in [`arch/arm64/configs/aurvy.config`](arch/arm64/configs/aurvy.config) (merged onto `gki_defconfig` via Kbuild) so upstream merges remain clean and Android 12 GKI 2.0 KMI stays intact:
 
-- **Kernel branding**: Default `LOCALVERSION=-AurvyKernelGoBrrrr` with a random 8-char hex build ID appended per build (e.g., `5.10.272-AurvyKernelGoBrrrr-a7c3f912`; customizable via `--localversion` and `--build-id`).
+- **Kernel branding**: Default `LOCALVERSION=-AurvyKernelGoBrrrr` with a fresh random 8-char hex build ID appended per build (e.g., `5.10.272-AurvyKernelGoBrrrr-2b1391d6`; customizable via `--localversion` and `--build-id`).
 - **CPU Scheduler & Power Efficiency**:
-  - **BORE 5.1.0** (`CONFIG_SCHED_BORE=y`, Burst-Oriented Response Enhancer by Masahito Suzuki) ported to `5.10` using `ANDROID_KABI_USE(1..4)` in `struct sched_entity` to preserve GKI 2.0 KMI binary compatibility.
-  - Full EAS compatibility across `schedutil`, `schedhorizon`, and `reflex` CPUFreq governors; `TEO` CPUIdle governor active by default (`rating=30`); power-efficient unbound workqueues enabled (`CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y`) to consolidate housekeeping onto efficient little cores.
-  - Tunable via `/proc/sys/kernel/sched_burst_*` sysctls.
+  - **BORE 5.1.0** (`CONFIG_SCHED_BORE=y`) ported to `5.10` using `ANDROID_KABI_USE(1..4)` in `struct sched_entity` (tunable via `/proc/sys/kernel/sched_burst_*`).
+  - Full EAS compatibility across `schedutil`, `schedhorizon`, and `reflex` CPUFreq governors; `TEO` CPUIdle active by default (`rating=30`); power-efficient unbound workqueues enabled (`CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y`).
+  - **KMI-safe `RCU_LAZY`** (`CONFIG_RCU_NOCB_CPU_DEFAULT_ALL=y`, `CONFIG_RCU_LAZY=y`) batches async memory-freeing RCU callbacks (`dentry`, `inode`, `file`, `cred`, `task_struct`) for up to 5s during idle without delaying urgent `call_rcu()` or vendor module callbacks (tunable via `/sys/module/rcutree/parameters/jiffies_till_flush` and `rcu_lazy_enable`).
 - **Networking**:
-  - Default TCP congestion control: **BBRv3** (`CONFIG_TCP_CONG_BBR3=y`, `CONFIG_DEFAULT_BBR3=y`, KMI-safe in-tree port of Google's BBRv3), with **BBRv1** (`bbr`), **CUBIC**, **Westwood**, and **Veno** also built-in and selectable via `sysctl`.
-  - Default qdisc: **FQ** (`CONFIG_DEFAULT_FQ=y`) for BBRv3 pacing, with **FQ_CODEL**, **CAKE** (`CONFIG_NET_SCH_CAKE=y`), and **FQ_PIE** (`CONFIG_NET_SCH_FQ_PIE=y`) available.
-- **Memory & Frame-Time Latency**:
-  - Built-in crypto compression backends for stock vendor `zram.ko`: **LZO**, **LZO-RLE**, **LZ4**, **LZ4HC**, and **ZSTD** (`CONFIG_CRYPTO_LZO`, `CONFIG_CRYPTO_LZ4`, `CONFIG_CRYPTO_LZ4HC`, `CONFIG_CRYPTO_ZSTD`) — keeps GKI KMI intact without colliding with vendor `zram.ko` / `zsmalloc.ko`.
-  - Disables mandatory per-allocation page/slab zeroing by default (`# CONFIG_INIT_ON_ALLOC_DEFAULT_ON is not set`) for lower syscall/GPU-buffer latency and steadier 1% low frame times while preserving `CFI_CLANG`, `SHADOW_CALL_STACK`, `HARDENED_USERCOPY`, and `SLAB_FREELIST_HARDENED` (re-enableable via `init_on_alloc=1`).
-  - Proactive cold-page reclamation via **DAMON Reclaim**, **Cleancache**, and **Read-Only THP for FS**.
-- **Storage I/O**: ADIOS (default), BFQ (with cgroup support), and Kyber I/O schedulers enabled, plus KMI-safe block writeback throttling (`CONFIG_BLK_WBT=y`, `CONFIG_BLK_WBT_MQ=y` via `ANDROID_KABI_USE` in `struct request`) to keep foreground reads responsive on eMMC 5.1 and UFS 2.x storage.
-- **Gaming Peripherals & Wired Networking**: Built-in `/dev/input/js*` joystick API (`CONFIG_INPUT_JOYDEV=y`) for emulators & gamepads, force-feedback (`INPUT_FF_MEMLESS`), PlayStation/Xbox/Nintendo/Logitech/Corsair/SteelSeries/Asus HID drivers, and USB-C Gigabit Ethernet adapters (RTL8152, AX88179, AQC111, LAN78XX, SMSC95XX).
-- **Packaging**: Universal GKI 2.0 **AnyKernel3** flashable zip (`anykernel/anykernel.sh`) using `split_boot` + `flash_boot` so only the kernel `Image` is swapped while keeping existing ramdisks (`init_boot`, Magisk, KernelSU) untouched.
+  - Default TCP congestion control: **BBRv3** (`CONFIG_DEFAULT_BBR3=y`), plus `bbr`, `cubic`, `westwood`, and `veno`.
+  - Default qdisc: **FQ** (`CONFIG_DEFAULT_FQ=y`), plus `fq_codel`, `cake`, and `fq_pie`.
+  - IPv4 `TTL` and IPv6 `HL` targets (`CONFIG_IP_NF_TARGET_TTL=y`, `CONFIG_IP6_NF_TARGET_HL=y`).
+- **ARM64 Hardware Crypto & NEON**:
+  - `CRYPTO_SHA1_ARM64_CE`, `CRYPTO_SHA512_ARM64_CE`, `CRYPTO_GHASH_ARM64_CE`, `CRYPTO_CRCT10DIF_ARM64_CE`, `CRYPTO_AES_ARM64_CE_CCM`, `CRYPTO_CHACHA20_NEON`, `CRYPTO_POLY1305_NEON`, `CRYPTO_NHPOLY1305_NEON`.
+- **Memory & Storage I/O**:
+  - Built-in crypto backends (`LZO`, `LZO-RLE`, `LZ4`, `LZ4HC`, `ZSTD`) for stock vendor `zram.ko`.
+  - `# CONFIG_INIT_ON_ALLOC_DEFAULT_ON is not set` (overridable via `init_on_alloc=1`); `CFI_CLANG`, `SHADOW_CALL_STACK`, `HARDENED_USERCOPY`, and `SLAB_FREELIST_HARDENED` remain enabled.
+  - Proactive reclaim via **DAMON Reclaim**, **Cleancache**, and **Read-Only THP for FS**.
+  - **ADIOS** (default), **BFQ**, and **Kyber** I/O schedulers + KMI-safe **CoDel Writeback Throttling** (`CONFIG_BLK_WBT=y`, `CONFIG_BLK_WBT_MQ=y` via `ANDROID_KABI_USE` in `struct request`).
+- **Gaming Peripherals & Packaging**:
+  - `/dev/input/js*` joystick API (`CONFIG_INPUT_JOYDEV=y`), HID gamepad drivers, USB-C Gigabit Ethernet adapters, and universal GKI 2.0 **AnyKernel3** packaging (`split_boot` + `flash_boot`).
 
 ## Local Build
 
@@ -45,13 +48,13 @@ sudo pacman -S --needed bc bison flex clang lld llvm make perl python ccache zip
 ### Build & Package
 
 ```bash
-# Default: builds BOTH Vanilla and BakaSU (ThinLTO, KMI check, AnyKernel3 zips)
+# Default: builds BOTH Vanilla and BakaSU + SUSFS (ThinLTO, KMI check, AnyKernel3 zips)
 ./build.sh
 
 # Build only Vanilla (clean, patchable with any root manager)
 ./build.sh --variant vanilla
 
-# Build only BakaSU Built-in
+# Build only BakaSU + SUSFS v2.4.0 Built-in
 ./build.sh --variant bakasu
 
 # Fast local test build without LTO (lower RAM usage)
@@ -60,8 +63,8 @@ sudo pacman -S --needed bc bison flex clang lld llvm make perl python ccache zip
 # FullLTO release build of both variants using upstream kernel.org LLVM 23.1.3
 ./build.sh --variant both --toolchain download --lto full --version-tag r1
 
-# Custom base LOCALVERSION
-./build.sh --localversion "-AurvyKernelGoBrrrr-r1"
+# Custom base LOCALVERSION or fixed Build ID
+./build.sh --localversion "-AurvyKernelGoBrrrr-r1" --build-id "deadbeef"
 ```
 
 Outputs are placed in `dist/`:
@@ -72,14 +75,7 @@ Outputs are placed in `dist/`:
 
 ## GitHub Actions
 
-Push this repository to your own GitHub remote:
-
-```bash
-git remote add origin https://github.com/rynnaqq/aurvykernel.git
-git push -u origin main
-```
-
-[`.github/workflows/build.yml`](.github/workflows/build.yml) automatically builds **both Vanilla and BakaSU in parallel** with cached kernel.org LLVM `23.1.3` + per-variant `ccache`, enforces GKI KMI CRC verification on each, and uploads two separate AnyKernel3 artifacts (`AurvyKernel-Vanilla-*` and `AurvyKernel-BakaSU-*`), plus a combined GitHub Release on `v*` tags or manual `workflow_dispatch` with `publish_release: true` (where you can also select `both`, `vanilla`, or `bakasu`).
+[`.github/workflows/build.yml`](.github/workflows/build.yml) automatically builds **both Vanilla and BakaSU + SUSFS in parallel** with cached kernel.org LLVM `23.1.3` + per-variant `ccache`, enforces Android 12 GKI KMI CRC verification (`0` mismatches), uploads separate artifacts (`AurvyKernel-Vanilla-*` and `AurvyKernel-BakaSU-*`), and publishes a combined GitHub Release on `v*` tags or manual `workflow_dispatch` with `publish_release: true`.
 
 ## Syncing Upstream Updates
 
