@@ -494,10 +494,33 @@ struct sched_entity {
 	struct sched_avg		avg;
 #endif
 
+#if defined(CONFIG_SCHED_BORE) && defined(CONFIG_ANDROID_KABI_RESERVE)
+	ANDROID_KABI_USE(1, u64 burst_time);
+	ANDROID_KABI_USE(2, struct {
+		u8 prev_burst_penalty;
+		u8 curr_burst_penalty;
+		u8 burst_penalty;
+		u8 burst_score;
+		u32 child_burst_cnt;
+	});
+	ANDROID_KABI_USE(3, u64 child_burst_last_cached);
+	ANDROID_KABI_USE(4, u8 child_burst);
+#else
+#ifdef CONFIG_SCHED_BORE
+	u64				burst_time;
+	u8				prev_burst_penalty;
+	u8				curr_burst_penalty;
+	u8				burst_penalty;
+	u8				burst_score;
+	u8				child_burst;
+	u32				child_burst_cnt;
+	u64				child_burst_last_cached;
+#endif
 	ANDROID_KABI_RESERVE(1);
 	ANDROID_KABI_RESERVE(2);
 	ANDROID_KABI_RESERVE(3);
 	ANDROID_KABI_RESERVE(4);
+#endif
 };
 
 struct sched_rt_entity {
