@@ -17,7 +17,8 @@ ANYKERNEL_REPO="${ANYKERNEL_REPO:-https://github.com/osm0sis/AnyKernel3.git}"
 TARGET_ARCH="arm64"
 VARIANT="${VARIANT:-both}" # vanilla | bakasu | both
 LOCAL_VERSION="${LOCAL_VERSION:-}"
-LOCAL_VERSION_DEFAULT="-android12-9-AurvyKernel"
+LOCAL_VERSION_DEFAULT="-AurvyKernelGoBrrrr"
+BUILD_ID="${BUILD_ID:-}"
 LTO_MODE="${LTO_MODE:-thin}" # thin | full | none
 JOBS="${JOBS:-$(nproc --all)}"
 USE_CCACHE="${USE_CCACHE:-1}"
@@ -47,8 +48,8 @@ Options:
                          vanilla : Clean GKI kernel (patch with Magisk/KSU/BakaSU LKM/APatch)
                          bakasu  : BakaSU built-in GKI 2.0 root (flash & use directly)
                          both    : Build and package both Vanilla and BakaSU variants
-  --localversion <str>   Base LOCALVERSION suffix (default: -android12-9-AurvyKernel;
-                         BakaSU variant appends -BakaSU unless already present)
+  --localversion <str>   Base LOCALVERSION suffix (default: -AurvyKernelGoBrrrr)
+  --build-id <id>        Optional build ID suffix (default: random 8-char hex per build)
   --lto <thin|full|none> LTO mode (default: thin)
   --toolchain <mode>     auto | system | download | /path/to/llvm (default: auto)
   --llvm-version <ver>   Kernel.org LLVM version when downloading (default: 23.1.3)
@@ -81,6 +82,10 @@ parse_args() {
                 ;;
             --localversion)
                 LOCAL_VERSION="${2:?--localversion requires a value}"
+                shift 2
+                ;;
+            --build-id)
+                BUILD_ID="${2:?--build-id requires a value}"
                 shift 2
                 ;;
             --lto)
@@ -290,27 +295,22 @@ variant_label() {
 
 variant_banner() {
     case "$1" in
-        vanilla) echo "Vanilla" ;;
+        vanilla) echo "Vanilla (Root-Patchable)" ;;
         bakasu)  echo "BakaSU Built-in" ;;
         *)       echo "$1" ;;
     esac
 }
 
 variant_localversion() {
-    local v=$1
-    local base="${LOCAL_VERSION:-$LOCAL_VERSION_DEFAULT}"
-    case "$v" in
-        vanilla)
-            echo "$base"
-            ;;
-        bakasu)
-            if [[ "$base" == *BakaSU* ]]; then
-                echo "$base"
-            else
-                echo "${base}-BakaSU"
-            fi
-            ;;
-    esac
+    echo "${LOCAL_VERSION:-$LOCAL_VERSION_DEFAULT}"
+}
+
+generate_build_id() {
+    if [[ -n "$BUILD_ID" ]]; then
+        echo "$BUILD_ID"
+    else
+        python3 -c 'import secrets; print(secrets.token_hex(4))'
+    fi
 }
 
 # --- Kernel Build ----------------------------------------------------------
@@ -337,6 +337,7 @@ build_make_args() {
 configure_kernel() {
     local v=$1
     local out_dir=$2
+    local build_id=$3
 
     if (( DO_CLEAN == 1 )) && [[ -d "$out_dir" ]]; then
         log_info "Cleaning $out_dir..."
@@ -353,9 +354,7 @@ configure_kernel() {
         ln -sfn ../KernelSU/kernel drivers/kernelsu
     fi
 
-    local short_sha
-    short_sha=$(git rev-parse --short=8 HEAD 2>/dev/null || echo "unknown")
-    printf '%s' "-g${short_sha}" > .scmversion
+    printf '%s' "-${build_id}" > .scmversion
 
     local -a config_targets=(gki_defconfig aurvy.config)
     if [[ "$v" == "bakasu" ]]; then
@@ -485,6 +484,7 @@ PY
 package_anykernel() {
     local v=$1
     local out_dir=$2
+    local build_id=${3:-}
 
     if (( SKIP_ZIP == 1 )); then
         log_info "Skipping AnyKernel3 zip packaging (--skip-zip)."
@@ -510,17 +510,18 @@ package_anykernel() {
 
     local uts_release
     uts_release=$(get_uts_release "$out_dir")
-    [[ -n "$uts_release" ]] || uts_release="5.10-AurvyKernel-${v_label}"
+    [[ -n "$uts_release" ]] || uts_release="5.10-AurvyKernelGoBrrrr-${v_label}"
 
     local kver_base="${uts_release%%-*}"
-    local short_sha
-    short_sha=$(git rev-parse --short=8 HEAD 2>/dev/null || echo "nogit")
+    if [[ -z "$build_id" ]]; then
+        build_id="${uts_release##*-}"
+    fi
     local date_tag
     date_tag=$(TZ="$TIMEZONE" date +"%Y%m%d")
 
     local zip_name="AurvyKernel-${kver_base}-${v_label}"
     [[ -n "$VERSION_TAG" ]] && zip_name="${zip_name}-${VERSION_TAG}"
-    zip_name="${zip_name}-${LTO_MODE}-${date_tag}-${short_sha}.zip"
+    zip_name="${zip_name}-${LTO_MODE}-${date_tag}-${build_id}.zip"
 
     mkdir -p "$DIST_DIR"
     local dist_abs
@@ -573,6 +574,7 @@ package_anykernel() {
 Variant        : $v_label
 Root Support   : $root_desc
 Kernel Release : $uts_release
+Build ID       : $build_id
 Base Source    : ramabondanp/android_kernel_common-5.10 (android12-5.10)
 Commit         : $(git rev-parse HEAD 2>/dev/null || echo unknown)
 LTO Mode       : $LTO_MODE
@@ -596,13 +598,15 @@ build_variant() {
     v_label=$(variant_label "$v")
     local local_ver
     local_ver=$(variant_localversion "$v")
+    local build_id
+    build_id=$(generate_build_id)
 
     log_info "================================================================"
-    log_info "Building AurvyKernel variant: ${v_label} (O=${out_dir})"
+    log_info "Building AurvyKernel variant: ${v_label} (O=${out_dir}, ID=${build_id})"
     log_info "================================================================"
 
     build_make_args "$out_dir" "$local_ver"
-    configure_kernel "$v" "$out_dir"
+    configure_kernel "$v" "$out_dir" "$build_id"
     compile_kernel "$v" "$local_ver"
 
     local uts_release
@@ -610,7 +614,7 @@ build_variant() {
     [[ -n "$uts_release" ]] && log_info "Built ${v_label} kernel release: $uts_release"
 
     verify_kmi "$out_dir"
-    package_anykernel "$v" "$out_dir"
+    package_anykernel "$v" "$out_dir" "$build_id"
 }
 
 # --- Main ------------------------------------------------------------------

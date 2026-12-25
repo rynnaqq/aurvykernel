@@ -15,7 +15,7 @@ on:
       localversion:
         description: "Base kernel LOCALVERSION suffix"
         required: false
-        default: "-android12-9-AurvyKernel"
+        default: "-AurvyKernelGoBrrrr"
         type: string
       lto:
         description: "Clang LTO mode"
@@ -129,7 +129,7 @@ jobs:
           AURVY_TOOLCHAIN_ROOT: ${{ runner.temp }}/aurvy-toolchain
           CCACHE_DIR: ${{ runner.temp }}/ccache
           INPUT_VARIANT: ${{ matrix.variant }}
-          INPUT_LOCALVERSION: ${{ inputs.localversion || '-android12-9-AurvyKernel' }}
+          INPUT_LOCALVERSION: ${{ inputs.localversion || '-AurvyKernelGoBrrrr' }}
           INPUT_LTO: ${{ inputs.lto || 'thin' }}
           INPUT_VERSION_TAG: ${{ inputs.version_tag || '' }}
         run: |

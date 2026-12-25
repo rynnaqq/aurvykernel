@@ -18,7 +18,7 @@ AurvyKernel builds **two KMI-safe Android 12 GKI 5.10 variants** from the same t
 
 All shared config overrides live in [`arch/arm64/configs/aurvy.config`](arch/arm64/configs/aurvy.config) (merged onto `gki_defconfig` via Kbuild) so upstream merges remain clean and Android 12 GKI 2.0 KMI stays intact:
 
-- **Kernel branding**: Default `LOCALVERSION=-android12-9-AurvyKernel` for Vanilla and `-android12-9-AurvyKernel-BakaSU` for BakaSU (preserves Android 12 KMI generation `9` release formatting for `libvintf`/`libkver`/LKM root-manager detection; customizable via `--localversion`).
+- **Kernel branding**: Default `LOCALVERSION=-AurvyKernelGoBrrrr` with a random 8-char hex build ID appended per build (e.g., `5.10.272-AurvyKernelGoBrrrr-a7c3f912`; customizable via `--localversion` and `--build-id`).
 - **CPU Scheduler & Power Efficiency**:
   - **BORE 5.1.0** (`CONFIG_SCHED_BORE=y`, Burst-Oriented Response Enhancer by Masahito Suzuki) ported to `5.10` using `ANDROID_KABI_USE(1..4)` in `struct sched_entity` to preserve GKI 2.0 KMI binary compatibility.
   - Full EAS compatibility across `schedutil`, `schedhorizon`, and `reflex` CPUFreq governors; `TEO` CPUIdle governor active by default (`rating=30`); power-efficient unbound workqueues enabled (`CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y`) to consolidate housekeeping onto efficient little cores.
@@ -61,7 +61,7 @@ sudo pacman -S --needed bc bison flex clang lld llvm make perl python ccache zip
 ./build.sh --variant both --toolchain download --lto full --version-tag r1
 
 # Custom base LOCALVERSION
-./build.sh --localversion "-android12-9-AurvyKernel-r1"
+./build.sh --localversion "-AurvyKernelGoBrrrr-r1"
 ```
 
 Outputs are placed in `dist/`:
