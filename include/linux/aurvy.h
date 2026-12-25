@@ -9,9 +9,11 @@
 #ifndef _LINUX_AURVY_H
 #define _LINUX_AURVY_H
 
+#ifdef __KERNEL__
 #include <linux/types.h>
 #include <linux/kernel.h>
 #include <linux/math64.h>
+#endif
 
 #define AURVY_KERNEL_NAME		"AurvyKernelGoBrrrr"
 #define AURVY_KMI_GENERATION		"android12-5.10"
