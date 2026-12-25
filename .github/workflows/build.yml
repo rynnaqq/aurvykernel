@@ -3,8 +3,17 @@ name: Build AurvyKernel (GKI 5.10)
 on:
   workflow_dispatch:
     inputs:
+      variant:
+        description: "Kernel variant to build"
+        required: false
+        default: "both"
+        type: choice
+        options:
+          - both
+          - vanilla
+          - bakasu
       localversion:
-        description: "Kernel LOCALVERSION suffix"
+        description: "Base kernel LOCALVERSION suffix"
         required: false
         default: "-android12-9-AurvyKernel"
         type: string
@@ -23,7 +32,7 @@ on:
         default: ""
         type: string
       publish_release:
-        description: "Publish a GitHub Release with AnyKernel3 zip"
+        description: "Publish a GitHub Release with AnyKernel3 zips"
         required: false
         default: false
         type: boolean
@@ -59,8 +68,12 @@ env:
 
 jobs:
   build:
-    name: Build GKI 5.10 (${{ inputs.lto || 'thin' }} LTO)
+    name: Build ${{ matrix.variant == 'bakasu' && 'BakaSU' || 'Vanilla' }} (${{ inputs.lto || 'thin' }} LTO)
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON((inputs.variant == 'vanilla' && '["vanilla"]') || (inputs.variant == 'bakasu' && '["bakasu"]') || '["vanilla", "bakasu"]') }}
 
     steps:
       - name: Free runner disk space
@@ -75,6 +88,7 @@ jobs:
           submodules: true
 
       - name: Fetch BakaSU submodule tags and history
+        if: matrix.variant == 'bakasu'
         run: |
           if [ -d KernelSU ]; then
             git -C KernelSU fetch --unshallow --tags 2>/dev/null || git -C KernelSU fetch --tags 2>/dev/null || true
@@ -97,8 +111,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/ccache
-          key: ccache-gki510-${{ inputs.lto || 'thin' }}-${{ github.sha }}
+          key: ccache-gki510-${{ matrix.variant }}-${{ inputs.lto || 'thin' }}-${{ github.sha }}
           restore-keys: |
+            ccache-gki510-${{ matrix.variant }}-${{ inputs.lto || 'thin' }}-
             ccache-gki510-${{ inputs.lto || 'thin' }}-
             ccache-gki510-
 
@@ -113,6 +128,7 @@ jobs:
         env:
           AURVY_TOOLCHAIN_ROOT: ${{ runner.temp }}/aurvy-toolchain
           CCACHE_DIR: ${{ runner.temp }}/ccache
+          INPUT_VARIANT: ${{ matrix.variant }}
           INPUT_LOCALVERSION: ${{ inputs.localversion || '-android12-9-AurvyKernel' }}
           INPUT_LTO: ${{ inputs.lto || 'thin' }}
           INPUT_VERSION_TAG: ${{ inputs.version_tag || '' }}
@@ -120,6 +136,7 @@ jobs:
           chmod +x ./build.sh
 
           ARGS=(
+            --variant "${INPUT_VARIANT}"
             --toolchain download
             --llvm-version "${LLVM_VERSION}"
             --localversion "${INPUT_LOCALVERSION}"
@@ -136,37 +153,32 @@ jobs:
 
           ./build.sh "${ARGS[@]}"
 
-          ZIP_FILE=$(ls dist/AurvyKernel-5.*.zip | head -n 1)
-          UTS_RELEASE=$(cat dist/utsrelease.txt)
-          SHORT_SHA="${GITHUB_SHA:0:8}"
+          VARIANT_LABEL="Vanilla"
+          [[ "${INPUT_VARIANT}" == "bakasu" ]] && VARIANT_LABEL="BakaSU"
 
-          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
-            RELEASE_TAG="${GITHUB_REF_NAME}"
-          elif [[ -n "$VERSION_TAG" ]]; then
-            RELEASE_TAG="v5.10-${VERSION_TAG}"
-          else
-            RELEASE_TAG="build-$(date +%Y%m%d)-${SHORT_SHA}"
-          fi
+          ZIP_FILE=$(ls "dist/AurvyKernel-5."*"-${VARIANT_LABEL}-"*.zip | head -n 1)
+          UTS_RELEASE=$(cat "dist/utsrelease-${VARIANT_LABEL}.txt")
 
           {
+            echo "variant_label=${VARIANT_LABEL}"
             echo "zip_file=${ZIP_FILE}"
             echo "zip_name=$(basename "$ZIP_FILE")"
             echo "uts_release=${UTS_RELEASE}"
-            echo "release_tag=${RELEASE_TAG}"
           } >> "$GITHUB_OUTPUT"
 
       - name: Write job summary
         env:
           CCACHE_DIR: ${{ runner.temp }}/ccache
+          VARIANT_LABEL: ${{ steps.build.outputs.variant_label }}
         run: |
           {
-            echo "## AurvyKernel Build Summary"
+            echo "## AurvyKernel (${VARIANT_LABEL}) Build Summary"
             echo ""
             echo '```text'
-            cat dist/BUILD_INFO.txt
+            cat "dist/BUILD_INFO-${VARIANT_LABEL}.txt"
             echo '```'
             echo ""
-            echo "### SHA-256 Checksums"
+            echo "### SHA-256 Checksum"
             echo '```text'
             cat dist/*.sha256
             echo '```'
@@ -180,25 +192,71 @@ jobs:
       - name: Upload AnyKernel3 artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AurvyKernel-${{ inputs.lto || 'thin' }}-${{ github.run_number }}
+          name: AurvyKernel-${{ steps.build.outputs.variant_label }}-${{ inputs.lto || 'thin' }}-${{ github.run_number }}
           path: |
             dist/AurvyKernel-*.zip
             dist/AurvyKernel-*.zip.sha256
-            dist/BUILD_INFO.txt
-            dist/defconfig
+            dist/BUILD_INFO-*.txt
+            dist/defconfig-*
           retention-days: 30
 
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: >-
+      github.event_name != 'pull_request' &&
+      (startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true)
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Prepare release metadata
+        id: meta
+        env:
+          INPUT_VERSION_TAG: ${{ inputs.version_tag || '' }}
+        run: |
+          SHORT_SHA="${GITHUB_SHA:0:8}"
+          VERSION_TAG="${INPUT_VERSION_TAG}"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "$VERSION_TAG" ]]; then
+            RELEASE_TAG="v5.10-${VERSION_TAG}"
+          else
+            RELEASE_TAG="build-$(date +%Y%m%d)-${SHORT_SHA}"
+          fi
+
+          {
+            echo "## AurvyKernel (Android 12 GKI 5.10)"
+            echo ""
+            echo "Choose the variant that matches your root setup:"
+            echo "- **Vanilla** (\`AurvyKernel-*-Vanilla-*.zip\`): Clean GKI 2.0 kernel with no built-in root — patchable with Magisk, BakaSU LKM, KernelSU / KSU-Next / SukiSU LKM, or APatch."
+            echo "- **BakaSU** (\`AurvyKernel-*-BakaSU-*.zip\`): BakaSU built-in via GKI 2.0 tracepoint hooks — flash directly for instant root without patching \`boot.img\`."
+            echo ""
+            for info in release-assets/BUILD_INFO-*.txt; do
+              [[ -f "$info" ]] || continue
+              echo "### $(basename "$info" .txt | sed 's/^BUILD_INFO-//')"
+              echo '```text'
+              cat "$info"
+              echo '```'
+              echo ""
+            done
+          } > release-notes.md
+
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+
       - name: Publish GitHub Release
-        if: >-
-          github.event_name != 'pull_request' &&
-          (startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.build.outputs.release_tag }}
-          name: "AurvyKernel (${{ steps.build.outputs.uts_release }})"
-          body_path: dist/BUILD_INFO.txt
+          tag_name: ${{ steps.meta.outputs.release_tag }}
+          name: "AurvyKernel (${{ steps.meta.outputs.release_tag }})"
+          body_path: release-notes.md
           files: |
-            dist/AurvyKernel-*.zip
-            dist/AurvyKernel-*.zip.sha256
-            dist/BUILD_INFO.txt
-            dist/defconfig
+            release-assets/AurvyKernel-*.zip
+            release-assets/AurvyKernel-*.zip.sha256
+            release-assets/BUILD_INFO-*.txt
+            release-assets/defconfig-*

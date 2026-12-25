@@ -15,7 +15,9 @@ DIST_DIR="${DIST_DIR:-dist}"
 ANYKERNEL_DIR="${ANYKERNEL_DIR:-AnyKernel3}"
 ANYKERNEL_REPO="${ANYKERNEL_REPO:-https://github.com/osm0sis/AnyKernel3.git}"
 TARGET_ARCH="arm64"
-LOCAL_VERSION="${LOCAL_VERSION:--android12-9-AurvyKernel}"
+VARIANT="${VARIANT:-both}" # vanilla | bakasu | both
+LOCAL_VERSION="${LOCAL_VERSION:-}"
+LOCAL_VERSION_DEFAULT="-android12-9-AurvyKernel"
 LTO_MODE="${LTO_MODE:-thin}" # thin | full | none
 JOBS="${JOBS:-$(nproc --all)}"
 USE_CCACHE="${USE_CCACHE:-1}"
@@ -41,7 +43,12 @@ Build AurvyKernel (Android 12 GKI 5.10, arm64, KMI-compatible) and package an
 AnyKernel3 flashable zip.
 
 Options:
-  --localversion <str>   Kernel LOCALVERSION suffix (default: -android12-9-AurvyKernel)
+  --variant <mode>       vanilla | bakasu | both (default: both)
+                         vanilla : Clean GKI kernel (patch with Magisk/KSU/BakaSU LKM/APatch)
+                         bakasu  : BakaSU built-in GKI 2.0 root (flash & use directly)
+                         both    : Build and package both Vanilla and BakaSU variants
+  --localversion <str>   Base LOCALVERSION suffix (default: -android12-9-AurvyKernel;
+                         BakaSU variant appends -BakaSU unless already present)
   --lto <thin|full|none> LTO mode (default: thin)
   --toolchain <mode>     auto | system | download | /path/to/llvm (default: auto)
   --llvm-version <ver>   Kernel.org LLVM version when downloading (default: 23.1.3)
@@ -58,14 +65,20 @@ Options:
 
 Examples:
   ./build.sh
-  ./build.sh --lto none -j 6 --skip-zip
-  ./build.sh --toolchain download --lto full --version-tag r1
+  ./build.sh --variant vanilla
+  ./build.sh --variant bakasu
+  ./build.sh --variant both --lto thin --version-tag r1
+  ./build.sh --variant vanilla --lto none -j 6 --skip-zip
 EOF
 }
 
 parse_args() {
     while (( $# > 0 )); do
         case "$1" in
+            --variant)
+                VARIANT="${2:?--variant requires a value}"
+                shift 2
+                ;;
             --localversion)
                 LOCAL_VERSION="${2:?--localversion requires a value}"
                 shift 2
@@ -129,6 +142,16 @@ parse_args() {
                 ;;
         esac
     done
+
+    case "$VARIANT" in
+        vanilla|bakasu|both|all)
+            [[ "$VARIANT" == "all" ]] && VARIANT="both"
+            ;;
+        *)
+            log_err "Invalid --variant value: '$VARIANT' (expected: vanilla, bakasu, or both)"
+            exit 2
+            ;;
+    esac
 
     case "$LTO_MODE" in
         thin|full|none) ;;
@@ -256,14 +279,50 @@ setup_toolchain() {
     esac
 }
 
+# --- Variant Helpers -------------------------------------------------------
+variant_label() {
+    case "$1" in
+        vanilla) echo "Vanilla" ;;
+        bakasu)  echo "BakaSU" ;;
+        *)       log_err "Unknown variant: $1"; exit 2 ;;
+    esac
+}
+
+variant_banner() {
+    case "$1" in
+        vanilla) echo "Vanilla" ;;
+        bakasu)  echo "BakaSU Built-in" ;;
+        *)       echo "$1" ;;
+    esac
+}
+
+variant_localversion() {
+    local v=$1
+    local base="${LOCAL_VERSION:-$LOCAL_VERSION_DEFAULT}"
+    case "$v" in
+        vanilla)
+            echo "$base"
+            ;;
+        bakasu)
+            if [[ "$base" == *BakaSU* ]]; then
+                echo "$base"
+            else
+                echo "${base}-BakaSU"
+            fi
+            ;;
+    esac
+}
+
 # --- Kernel Build ----------------------------------------------------------
 build_make_args() {
+    local out_dir=$1
+    local local_ver=$2
     MAKE_ARGS=(
-        "O=$OUT_DIR"
+        "O=$out_dir"
         "ARCH=$TARGET_ARCH"
         "LLVM=1"
         "LLVM_IAS=1"
-        "LOCALVERSION=$LOCAL_VERSION"
+        "LOCALVERSION=$local_ver"
         "KBUILD_BUILD_USER=$KBUILD_USER"
         "KBUILD_BUILD_HOST=$KBUILD_HOST"
     )
@@ -276,14 +335,17 @@ build_make_args() {
 }
 
 configure_kernel() {
-    if (( DO_CLEAN == 1 )) && [[ -d "$OUT_DIR" ]]; then
-        log_info "Cleaning $OUT_DIR..."
-        rm -rf "$OUT_DIR"
+    local v=$1
+    local out_dir=$2
+
+    if (( DO_CLEAN == 1 )) && [[ -d "$out_dir" ]]; then
+        log_info "Cleaning $out_dir..."
+        rm -rf "$out_dir"
     fi
 
-    mkdir -p "$OUT_DIR"
+    mkdir -p "$out_dir"
 
-    if [[ -f .gitmodules ]] && grep -q 'KernelSU' .gitmodules && [[ ! -f KernelSU/kernel/Kbuild ]]; then
+    if [[ -f .gitmodules ]] && grep -q 'KernelSU' .gitmodules && [[ ! -f KernelSU/kernel/Kconfig ]]; then
         log_info "Initializing BakaSU (KernelSU) git submodule..."
         git submodule update --init KernelSU
     fi
@@ -295,35 +357,61 @@ configure_kernel() {
     short_sha=$(git rev-parse --short=8 HEAD 2>/dev/null || echo "unknown")
     printf '%s' "-g${short_sha}" > .scmversion
 
-    log_info "Configuring kernel: gki_defconfig + aurvy.config (LTO=${LTO_MODE})..."
-    make "${MAKE_ARGS[@]}" gki_defconfig aurvy.config
+    local -a config_targets=(gki_defconfig aurvy.config)
+    if [[ "$v" == "bakasu" ]]; then
+        config_targets+=(bakasu.config)
+    fi
+
+    log_info "Configuring $(variant_label "$v") kernel: ${config_targets[*]} (LTO=${LTO_MODE})..."
+    make "${MAKE_ARGS[@]}" "${config_targets[@]}"
+
+    if [[ "$v" == "vanilla" ]]; then
+        scripts/config --file "$out_dir/.config" -d KSU
+    fi
 
     case "$LTO_MODE" in
         thin)
-            scripts/config --file "$OUT_DIR/.config" \
+            scripts/config --file "$out_dir/.config" \
                 -e LTO_CLANG -e LTO_CLANG_THIN -d LTO_NONE -d LTO_CLANG_FULL
             ;;
         full)
-            scripts/config --file "$OUT_DIR/.config" \
+            scripts/config --file "$out_dir/.config" \
                 -e LTO_CLANG -e LTO_CLANG_FULL -d LTO_NONE -d LTO_CLANG_THIN
             ;;
         none)
-            scripts/config --file "$OUT_DIR/.config" \
+            scripts/config --file "$out_dir/.config" \
                 -e LTO_NONE -d LTO_CLANG -d LTO_CLANG_THIN -d LTO_CLANG_FULL
             ;;
     esac
 
     make "${MAKE_ARGS[@]}" olddefconfig savedefconfig
+
+    if [[ "$v" == "vanilla" ]]; then
+        if grep -q '^CONFIG_KSU=' "$out_dir/.config"; then
+            log_err "Vanilla build error: CONFIG_KSU is still enabled in $out_dir/.config!"
+            exit 1
+        fi
+        log_info "Verified Vanilla config: CONFIG_KSU is disabled (clean root-patchable GKI)."
+    else
+        if ! grep -q '^CONFIG_KSU=y$' "$out_dir/.config" || ! grep -q '^CONFIG_KSU_TRACEPOINT_HOOK=y$' "$out_dir/.config"; then
+            log_err "BakaSU build error: CONFIG_KSU / CONFIG_KSU_TRACEPOINT_HOOK missing in $out_dir/.config!"
+            exit 1
+        fi
+        log_info "Verified BakaSU config: CONFIG_KSU=y with tracepoint syscall redirect hooks."
+    fi
 }
 
 compile_kernel() {
-    log_info "Building arm64 Image with -j${JOBS} (LTO=${LTO_MODE}, LOCALVERSION=${LOCAL_VERSION})..."
+    local v=$1
+    local local_ver=$2
+    log_info "Building $(variant_label "$v") arm64 Image with -j${JOBS} (LTO=${LTO_MODE}, LOCALVERSION=${local_ver})..."
     export TZ="$TIMEZONE"
     make -j"$JOBS" "${MAKE_ARGS[@]}" Image
 }
 
 get_uts_release() {
-    local f="$OUT_DIR/include/generated/utsrelease.h"
+    local out_dir=$1
+    local f="$out_dir/include/generated/utsrelease.h"
     if [[ -f "$f" ]]; then
         awk -F'"' '/^#define[[:space:]]+UTS_RELEASE[[:space:]]+/{print $2; exit}' "$f"
     fi
@@ -331,13 +419,14 @@ get_uts_release() {
 
 # --- KMI Verification ------------------------------------------------------
 verify_kmi() {
+    local out_dir=$1
     if (( SKIP_KMI == 1 )); then
         log_warn "Skipping KMI verification (--skip-kmi)."
         return 0
     fi
 
     local abi_xml="android/abi_gki_aarch64.xml"
-    local symvers="$OUT_DIR/vmlinux.symvers"
+    local symvers="$out_dir/vmlinux.symvers"
     if [[ ! -f "$abi_xml" || ! -f "$symvers" ]]; then
         log_err "Cannot verify KMI: missing $abi_xml or $symvers"
         exit 1
@@ -394,12 +483,15 @@ PY
 
 # --- AnyKernel3 Packaging --------------------------------------------------
 package_anykernel() {
+    local v=$1
+    local out_dir=$2
+
     if (( SKIP_ZIP == 1 )); then
         log_info "Skipping AnyKernel3 zip packaging (--skip-zip)."
         return 0
     fi
 
-    local image_path="$OUT_DIR/arch/arm64/boot/Image"
+    local image_path="$out_dir/arch/arm64/boot/Image"
     if [[ ! -f "$image_path" ]]; then
         log_err "Kernel image not found at $image_path"
         exit 1
@@ -411,9 +503,14 @@ package_anykernel() {
         git clone --depth=1 "$ANYKERNEL_REPO" "$ANYKERNEL_DIR"
     fi
 
+    local v_label
+    v_label=$(variant_label "$v")
+    local v_banner
+    v_banner=$(variant_banner "$v")
+
     local uts_release
-    uts_release=$(get_uts_release)
-    [[ -n "$uts_release" ]] || uts_release="5.10-AurvyKernel"
+    uts_release=$(get_uts_release "$out_dir")
+    [[ -n "$uts_release" ]] || uts_release="5.10-AurvyKernel-${v_label}"
 
     local kver_base="${uts_release%%-*}"
     local short_sha
@@ -421,7 +518,7 @@ package_anykernel() {
     local date_tag
     date_tag=$(TZ="$TIMEZONE" date +"%Y%m%d")
 
-    local zip_name="AurvyKernel-${kver_base}"
+    local zip_name="AurvyKernel-${kver_base}-${v_label}"
     [[ -n "$VERSION_TAG" ]] && zip_name="${zip_name}-${VERSION_TAG}"
     zip_name="${zip_name}-${LTO_MODE}-${date_tag}-${short_sha}.zip"
 
@@ -436,13 +533,18 @@ package_anykernel() {
     rm -rf "$stage_dir/.git" "$stage_dir/.gitignore" "$stage_dir/README.md"
 
     cp -f "$SCRIPT_DIR/anykernel/anykernel.sh" "$stage_dir/anykernel.sh"
-    [[ -f "$SCRIPT_DIR/anykernel/banner" ]] && cp -f "$SCRIPT_DIR/anykernel/banner" "$stage_dir/banner"
+    if [[ -f "$SCRIPT_DIR/anykernel/banner" ]]; then
+        cp -f "$SCRIPT_DIR/anykernel/banner" "$stage_dir/banner"
+        local escaped_banner="${v_banner//&/\\&}"
+        escaped_banner="${escaped_banner//\//\\/}"
+        sed -i "s/@VARIANT@/${escaped_banner}/g" "$stage_dir/banner"
+    fi
     cp -f "$image_path" "$stage_dir/Image"
 
     # Inject exact built kernel release string into AnyKernel3 banner/string
     local escaped_uts="${uts_release//&/\\&}"
     escaped_uts="${escaped_uts//\//\\/}"
-    sed -i "s/^kernel\.string=.*/kernel.string=AurvyKernel (${escaped_uts})/" "$stage_dir/anykernel.sh"
+    sed -i "s/^kernel\.string=.*/kernel.string=AurvyKernel ${v_label} (${escaped_uts})/" "$stage_dir/anykernel.sh"
 
     local zip_path="$dist_abs/$zip_name"
     rm -f "$zip_path"
@@ -451,16 +553,25 @@ package_anykernel() {
         zip -r9 -q "$zip_path" .
     )
 
-    cp -f "$image_path" "$DIST_DIR/Image"
-    [[ -f "$OUT_DIR/defconfig" ]] && cp -f "$OUT_DIR/defconfig" "$DIST_DIR/defconfig"
-    printf '%s\n' "$uts_release" > "$DIST_DIR/utsrelease.txt"
+    cp -f "$image_path" "$DIST_DIR/Image-${v_label}"
+    [[ -f "$out_dir/defconfig" ]] && cp -f "$out_dir/defconfig" "$DIST_DIR/defconfig-${v_label}"
+    printf '%s\n' "$uts_release" > "$DIST_DIR/utsrelease-${v_label}.txt"
 
+    local image_sha
+    image_sha=$(sha256sum "$DIST_DIR/Image-${v_label}" | awk '{print $1}')
     (
         cd "$DIST_DIR"
-        sha256sum "$zip_name" Image > "${zip_name}.sha256"
+        sha256sum "$zip_name" > "${zip_name}.sha256"
     )
 
-    cat > "$DIST_DIR/BUILD_INFO.txt" <<EOF
+    local root_desc="Vanilla (no built-in root; patchable with Magisk / KernelSU / BakaSU LKM / APatch)"
+    if [[ "$v" == "bakasu" ]]; then
+        root_desc="BakaSU Built-in (GKI 2.0 tracepoint syscall redirect + multi-manager support)"
+    fi
+
+    cat > "$DIST_DIR/BUILD_INFO-${v_label}.txt" <<EOF
+Variant        : $v_label
+Root Support   : $root_desc
 Kernel Release : $uts_release
 Base Source    : ramabondanp/android_kernel_common-5.10 (android12-5.10)
 Commit         : $(git rev-parse HEAD 2>/dev/null || echo unknown)
@@ -468,41 +579,81 @@ LTO Mode       : $LTO_MODE
 Compiler       : $(clang --version 2>/dev/null | head -n 1 || echo unknown)
 Built At       : $(TZ="$TIMEZONE" date "+%Y-%m-%d %H:%M:%S %Z")
 AnyKernel3 Zip : $zip_name
+Image SHA-256  : $image_sha
 EOF
 
     rm -rf "$stage_dir"
     trap - RETURN
 
-    log_info "Packaged AnyKernel3 zip: $DIST_DIR/$zip_name ($(du -h "$zip_path" | cut -f1))"
-    log_info "Checksum file:           $DIST_DIR/${zip_name}.sha256"
+    log_info "Packaged ${v_label} AnyKernel3 zip: $DIST_DIR/$zip_name ($(du -h "$zip_path" | cut -f1))"
+    log_info "Checksum file:                    $DIST_DIR/${zip_name}.sha256"
+}
+
+build_variant() {
+    local v=$1
+    local out_dir=$2
+    local v_label
+    v_label=$(variant_label "$v")
+    local local_ver
+    local_ver=$(variant_localversion "$v")
+
+    log_info "================================================================"
+    log_info "Building AurvyKernel variant: ${v_label} (O=${out_dir})"
+    log_info "================================================================"
+
+    build_make_args "$out_dir" "$local_ver"
+    configure_kernel "$v" "$out_dir"
+    compile_kernel "$v" "$local_ver"
+
+    local uts_release
+    uts_release=$(get_uts_release "$out_dir")
+    [[ -n "$uts_release" ]] && log_info "Built ${v_label} kernel release: $uts_release"
+
+    verify_kmi "$out_dir"
+    package_anykernel "$v" "$out_dir"
 }
 
 # --- Main ------------------------------------------------------------------
 main() {
     parse_args "$@"
 
+    local -a variants=()
+    if [[ "$VARIANT" == "both" ]]; then
+        variants=(vanilla bakasu)
+    else
+        variants=("$VARIANT")
+    fi
+
     local t0=$SECONDS
     if (( PACKAGE_ONLY == 1 )); then
         command -v zip >/dev/null 2>&1 || { log_err "Missing 'zip' for packaging."; exit 1; }
-        package_anykernel
+        local v out_for_v
+        for v in "${variants[@]}"; do
+            if (( ${#variants[@]} > 1 )); then
+                out_for_v="${OUT_DIR}/${v}"
+            else
+                out_for_v="$OUT_DIR"
+            fi
+            package_anykernel "$v" "$out_for_v"
+        done
         exit 0
     fi
 
     check_host_deps
     setup_toolchain
-    build_make_args
-    configure_kernel
-    compile_kernel
 
-    local uts_release
-    uts_release=$(get_uts_release)
-    [[ -n "$uts_release" ]] && log_info "Built kernel release: $uts_release"
-
-    verify_kmi
-    package_anykernel
+    local v out_for_v
+    for v in "${variants[@]}"; do
+        if (( ${#variants[@]} > 1 )); then
+            out_for_v="${OUT_DIR}/${v}"
+        else
+            out_for_v="$OUT_DIR"
+        fi
+        build_variant "$v" "$out_for_v"
+    done
 
     local elapsed=$((SECONDS - t0))
-    log_info "Done in $((elapsed / 60))m $((elapsed % 60))s."
+    log_info "All requested variant(s) (${variants[*]}) finished in $((elapsed / 60))m $((elapsed % 60))s."
 }
 
 main "$@"

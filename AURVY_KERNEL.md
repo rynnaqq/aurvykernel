@@ -2,14 +2,23 @@
 
 Custom KMI-compatible Android 12 GKI `5.10` (`arm64`) kernel built on top of [`ramabondanp/android_kernel_common-5.10`](https://github.com/ramabondanp/android_kernel_common-5.10) (`android12-5.10`).
 
+## Kernel Variants
+
+AurvyKernel builds **two KMI-safe Android 12 GKI 5.10 variants** from the same tuned base ([`arch/arm64/configs/aurvy.config`](arch/arm64/configs/aurvy.config)):
+
+1. **Vanilla** (`--variant vanilla`, `AurvyKernel-*-Vanilla-*.zip`):
+   - Clean GKI 2.0 kernel (`# CONFIG_KSU is not set`) with `CONFIG_KALLSYMS_ALL=y`, `CONFIG_KPROBES=y`, `CONFIG_OVERLAY_FS=y`, `CONFIG_MODULES=y`, and strict `android12-9` KMI compatibility.
+   - Ready to patch with **any root manager**: Magisk, BakaSU LKM, KernelSU / KernelSU-Next / SukiSU LKM, or APatch.
+2. **BakaSU Built-in** (`--variant bakasu`, `AurvyKernel-*-BakaSU-*.zip`):
+   - Merges [`arch/arm64/configs/bakasu.config`](arch/arm64/configs/bakasu.config) on top of `aurvy.config`.
+   - Integrates [`Baka-SU/BakaSU`](https://github.com/Baka-SU/BakaSU) as a git submodule (`KernelSU/`) with `CONFIG_KSU=y`, `CONFIG_KSU_TRACEPOINT_HOOK=y` (GKI 2.0 tracepoint syscall redirect — zero manual core C hooks, KMI-safe), and `CONFIG_KSU_MULTI_MANAGER_SUPPORT=y`.
+   - Flash the AnyKernel3 zip directly to get working BakaSU root immediately with no `boot.img` patching required.
+
 ## Customizations
 
-All config overrides live in [`arch/arm64/configs/aurvy.config`](arch/arm64/configs/aurvy.config) (merged onto `gki_defconfig` via Kbuild) so upstream merges remain clean and Android 12 GKI 2.0 KMI stays intact:
+All shared config overrides live in [`arch/arm64/configs/aurvy.config`](arch/arm64/configs/aurvy.config) (merged onto `gki_defconfig` via Kbuild) so upstream merges remain clean and Android 12 GKI 2.0 KMI stays intact:
 
-- **Kernel branding**: Default `LOCALVERSION=-android12-9-AurvyKernel` (preserves Android 12 KMI generation `9` release formatting for `libvintf`/`libkver` compatibility; customizable via `--localversion`).
-- **Root (BakaSU Built-in GKI Mode)**:
-  - Integrates [`Baka-SU/BakaSU`](https://github.com/Baka-SU/BakaSU) as a git submodule (`KernelSU/`) with `CONFIG_KSU=y`, `CONFIG_KSU_TRACEPOINT_HOOK=y` (GKI 2.0 tracepoint syscall redirect — zero manual core C hooks, KMI-safe), and `CONFIG_KSU_MULTI_MANAGER_SUPPORT=y`.
-  - Flash the AnyKernel3 zip directly to get working BakaSU root immediately with no `boot.img` patching required.
+- **Kernel branding**: Default `LOCALVERSION=-android12-9-AurvyKernel` for Vanilla and `-android12-9-AurvyKernel-BakaSU` for BakaSU (preserves Android 12 KMI generation `9` release formatting for `libvintf`/`libkver`/LKM root-manager detection; customizable via `--localversion`).
 - **CPU Scheduler & Power Efficiency**:
   - **BORE 5.1.0** (`CONFIG_SCHED_BORE=y`, Burst-Oriented Response Enhancer by Masahito Suzuki) ported to `5.10` using `ANDROID_KABI_USE(1..4)` in `struct sched_entity` to preserve GKI 2.0 KMI binary compatibility.
   - Full EAS compatibility across `schedutil`, `schedhorizon`, and `reflex` CPUFreq governors; `TEO` CPUIdle governor active by default (`rating=30`); power-efficient unbound workqueues enabled (`CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y`) to consolidate housekeeping onto efficient little cores.
@@ -36,24 +45,30 @@ sudo pacman -S --needed bc bison flex clang lld llvm make perl python ccache zip
 ### Build & Package
 
 ```bash
-# Default: ThinLTO, system LLVM (or auto-downloads kernel.org LLVM 23.1.3), KMI check, AnyKernel3 zip
+# Default: builds BOTH Vanilla and BakaSU (ThinLTO, KMI check, AnyKernel3 zips)
 ./build.sh
 
+# Build only Vanilla (clean, patchable with any root manager)
+./build.sh --variant vanilla
+
+# Build only BakaSU Built-in
+./build.sh --variant bakasu
+
 # Fast local test build without LTO (lower RAM usage)
-./build.sh --lto none
+./build.sh --variant vanilla --lto none
 
-# FullLTO release build using upstream kernel.org LLVM 23.1.3
-./build.sh --toolchain download --lto full --version-tag r1
+# FullLTO release build of both variants using upstream kernel.org LLVM 23.1.3
+./build.sh --variant both --toolchain download --lto full --version-tag r1
 
-# Custom LOCALVERSION
+# Custom base LOCALVERSION
 ./build.sh --localversion "-android12-9-AurvyKernel-r1"
 ```
 
 Outputs are placed in `dist/`:
-- `AurvyKernel-5.10.*.zip` — AnyKernel3 flashable kernel zip
-- `*.sha256` — SHA-256 checksums
-- `Image` — Raw arm64 kernel image
-- `defconfig` & `BUILD_INFO.txt` — Resolved minimal defconfig and build metadata
+- `AurvyKernel-5.10.*-Vanilla-*.zip` & `AurvyKernel-5.10.*-BakaSU-*.zip` — AnyKernel3 flashable zips
+- `*.sha256` — SHA-256 checksums for each zip
+- `Image-Vanilla` / `Image-BakaSU` — Raw arm64 kernel images
+- `defconfig-*` & `BUILD_INFO-*.txt` — Resolved minimal defconfigs and build metadata
 
 ## GitHub Actions
 
@@ -64,7 +79,7 @@ git remote add origin https://github.com/rynnaqq/aurvykernel.git
 git push -u origin main
 ```
 
-[`.github/workflows/build.yml`](.github/workflows/build.yml) automatically builds the kernel with cached kernel.org LLVM `23.1.3` + `ccache`, enforces GKI KMI CRC verification, and uploads the AnyKernel3 zip as an artifact (and creates a GitHub Release on `v*` tags or manual `workflow_dispatch` with `publish_release: true`).
+[`.github/workflows/build.yml`](.github/workflows/build.yml) automatically builds **both Vanilla and BakaSU in parallel** with cached kernel.org LLVM `23.1.3` + per-variant `ccache`, enforces GKI KMI CRC verification on each, and uploads two separate AnyKernel3 artifacts (`AurvyKernel-Vanilla-*` and `AurvyKernel-BakaSU-*`), plus a combined GitHub Release on `v*` tags or manual `workflow_dispatch` with `publish_release: true` (where you can also select `both`, `vanilla`, or `bakasu`).
 
 ## Syncing Upstream Updates
 
