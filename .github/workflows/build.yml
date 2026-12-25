@@ -76,10 +76,14 @@ env:
 
 jobs:
   kunit:
-    name: Run AURVY KUnit Tests (ARM64 QEMU)
+    name: ARM64 GKI Boot & KUnit Tests (QEMU)
     runs-on: ubuntu-24.04
 
     steps:
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+
       - name: Checkout kernel source
         uses: actions/checkout@v4
         with:
@@ -90,8 +94,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            bc bison curl flex libelf-dev libssl-dev make perl python3 \
-            qemu-system-arm tar xz-utils
+            bc bison ccache cpio curl flex git kmod libelf-dev libssl-dev lz4 \
+            make perl python3 qemu-system-arm tar xz-utils
 
       - name: Cache kernel.org LLVM toolchain
         uses: actions/cache@v4
@@ -99,52 +103,71 @@ jobs:
           path: ${{ runner.temp }}/aurvy-toolchain
           key: llvm-${{ env.LLVM_VERSION }}-x86_64
 
-      - name: Build & run ARM64 AURVY KUnit kernel in QEMU
+      - name: Cache dev KUnit ccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ccache-kunit
+          key: ccache-gki510-kunit-dev-${{ github.sha }}
+          restore-keys: |
+            ccache-gki510-kunit-dev-
+            ccache-gki510-vanilla-
+
+      - name: Build dev GKI ARM64 kernel and run KUnit in QEMU
         env:
           AURVY_TOOLCHAIN_ROOT: ${{ runner.temp }}/aurvy-toolchain
+          CCACHE_DIR: ${{ runner.temp }}/ccache-kunit
         run: |
-          LLVM_DEST="${AURVY_TOOLCHAIN_ROOT}/clang-${LLVM_VERSION}"
-          if [ ! -x "${LLVM_DEST}/bin/clang" ]; then
-            mkdir -p "${LLVM_DEST}"
-            curl -fL --retry 3 "https://mirrors.edge.kernel.org/pub/tools/llvm/files/llvm-${LLVM_VERSION}-x86_64.tar.xz" -o /tmp/llvm.tar.xz
-            tar -xJf /tmp/llvm.tar.xz -C "${LLVM_DEST}" --strip-components=1
-            rm -f /tmp/llvm.tar.xz
-          fi
-          export PATH="${LLVM_DEST}/bin:${PATH}"
+          chmod +x ./build.sh
+          ./build.sh \
+            --variant vanilla \
+            --profile dev \
+            --lto none \
+            --toolchain download \
+            --llvm-version "${LLVM_VERSION}" \
+            --out out_kunit \
+            --skip-zip
 
-          make ARCH=arm64 LLVM=1 LLVM_IAS=1 CCACHE= O=.kunit_arm64 allnoconfig
-          scripts/kconfig/merge_config.sh -m -O .kunit_arm64 \
-            .kunit_arm64/.config tools/aurvy/aurvy_arm64_kunit.config
-          make ARCH=arm64 LLVM=1 LLVM_IAS=1 CCACHE= O=.kunit_arm64 olddefconfig
-          make -j"$(nproc)" ARCH=arm64 LLVM=1 LLVM_IAS=1 CCACHE= O=.kunit_arm64 Image
+          timeout 45s qemu-system-aarch64 \
+            -M virt -cpu cortex-a57 -smp 4 -m 1024 -nographic -no-reboot \
+            -kernel out_kunit/arch/arm64/boot/Image \
+            -append "console=ttyAMA0 earlycon=pl011,0x09000000 panic=-1 loglevel=7" \
+            > kunit_arm64.log 2>&1 || true
 
-          timeout 30s qemu-system-aarch64 \
-            -M virt -cpu cortex-a57 -m 512 -nographic -no-reboot \
-            -kernel .kunit_arm64/arch/arm64/boot/Image \
-            -append "console=ttyAMA0 panic=-1" > kunit_arm64.log 2>&1 || true
+          echo "=== AURVY ARM64 QEMU BOOT & KUNIT LOG ==="
+          grep -E 'Linux version|aurvy|TAP version|Subtest:|ok [0-9]|not ok|rcu_nocbs|Offload RCU' kunit_arm64.log || cat kunit_arm64.log
 
-          cat kunit_arm64.log
           {
-            echo "## AURVY ARM64 KUnit Results (QEMU virt)"
+            echo "## AURVY ARM64 GKI Boot & KUnit Results (QEMU virt, 4x Cortex-A57)"
             echo '```text'
-            grep -E 'TAP version|Subtest:|ok [0-9]|not ok|aurvy' kunit_arm64.log || true
+            grep -E 'Linux version|aurvy|TAP version|Subtest:|ok [0-9]|not ok|Offload RCU' kunit_arm64.log || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
           python3 - <<'PY'
           log = open("kunit_arm64.log", errors="replace").read()
           required = [
+              "aurvy_info: AurvyKernelGoBrrrr",
+              "aurvy_touch_boost: initialized",
+              "aurvy_charge_ctrl: initialized",
               "ok 1 - aurvy_touch_boost_math_test",
               "ok 2 - aurvy_charge_hysteresis_test",
               "ok 3 - aurvy_identity_invariants_test",
               "ok 1 - aurvy",
           ]
           for item in required:
-              assert item in log, f"Missing KUnit PASS line: {item}"
+              assert item in log, f"Missing expected ARM64 boot/KUnit line: {item}"
           for line in log.splitlines():
               assert not line.lstrip().startswith("not ok "), f"KUnit test failed: {line}"
-          print("ALL AURVY ARM64 KUNIT TESTS PASSED!")
+          print("ALL AURVY ARM64 GKI BOOT & KUNIT CHECKS PASSED!")
           PY
+
+      - name: Upload ARM64 QEMU KUnit log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AurvyKernel-ARM64-KUnit-Log-${{ github.run_number }}
+          path: kunit_arm64.log
+          retention-days: 14
 
   build:
     name: Build ${{ matrix.variant == 'bakasu' && 'BakaSU' || 'Vanilla' }} (${{ inputs.profile || 'prod' }}, ${{ inputs.lto || 'thin' }} LTO)
