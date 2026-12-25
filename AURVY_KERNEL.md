@@ -7,6 +7,9 @@ Custom KMI-compatible Android 12 GKI `5.10` (`arm64`) kernel built on top of [`r
 All config overrides live in [`arch/arm64/configs/aurvy.config`](arch/arm64/configs/aurvy.config) (merged onto `gki_defconfig` via Kbuild) so upstream merges remain clean and Android 12 GKI 2.0 KMI stays intact:
 
 - **Kernel branding**: Default `LOCALVERSION=-android12-9-AurvyKernel` (preserves Android 12 KMI generation `9` release formatting for `libvintf`/`libkver` compatibility; customizable via `--localversion`).
+- **Root (BakaSU Built-in GKI Mode)**:
+  - Integrates [`Baka-SU/BakaSU`](https://github.com/Baka-SU/BakaSU) as a git submodule (`KernelSU/`) with `CONFIG_KSU=y`, `CONFIG_KSU_TRACEPOINT_HOOK=y` (GKI 2.0 tracepoint syscall redirect — zero manual core C hooks, KMI-safe), and `CONFIG_KSU_MULTI_MANAGER_SUPPORT=y`.
+  - Flash the AnyKernel3 zip directly to get working BakaSU root immediately with no `boot.img` patching required.
 - **CPU Scheduler & Power Efficiency**:
   - **BORE 5.1.0** (`CONFIG_SCHED_BORE=y`, Burst-Oriented Response Enhancer by Masahito Suzuki) ported to `5.10` using `ANDROID_KABI_USE(1..4)` in `struct sched_entity` to preserve GKI 2.0 KMI binary compatibility.
   - Full EAS compatibility across `schedutil`, `schedhorizon`, and `reflex` CPUFreq governors; `TEO` CPUIdle governor active by default (`rating=30`); power-efficient unbound workqueues enabled (`CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y`) to consolidate housekeeping onto efficient little cores.

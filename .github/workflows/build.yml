@@ -72,6 +72,13 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
+          submodules: true
+
+      - name: Fetch BakaSU submodule tags and history
+        run: |
+          if [ -d KernelSU ]; then
+            git -C KernelSU fetch --unshallow --tags 2>/dev/null || git -C KernelSU fetch --tags 2>/dev/null || true
+          fi
 
       - name: Install build dependencies
         run: |

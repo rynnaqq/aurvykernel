@@ -283,6 +283,14 @@ configure_kernel() {
 
     mkdir -p "$OUT_DIR"
 
+    if [[ -f .gitmodules ]] && grep -q 'KernelSU' .gitmodules && [[ ! -f KernelSU/kernel/Kbuild ]]; then
+        log_info "Initializing BakaSU (KernelSU) git submodule..."
+        git submodule update --init KernelSU
+    fi
+    if [[ -d KernelSU/kernel && ! -e drivers/kernelsu ]]; then
+        ln -sfn ../KernelSU/kernel drivers/kernelsu
+    fi
+
     local short_sha
     short_sha=$(git rev-parse --short=8 HEAD 2>/dev/null || echo "unknown")
     printf '%s' "-g${short_sha}" > .scmversion
