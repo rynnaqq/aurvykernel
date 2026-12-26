@@ -27,6 +27,7 @@
 #define AURVY_CHARGE_STOP_MAX_PCT	100
 #define AURVY_CHARGE_BYPASS_MIN_LO	10
 #define AURVY_CHARGE_BYPASS_MIN_HI	50
+#define AURVY_CHARGE_BYPASS_HYST_PCT	2 /* recharge past the floor before pausing */
 #define AURVY_CHARGE_TEMP_HYST_DECIDEG	20 /* 2.0 C hysteresis */
 #define AURVY_CHARGE_CURR_MIN_UA	500000 /* 500 mA safe slow-charge floor */
 
@@ -123,14 +124,23 @@ static inline bool aurvy_charge_eval_state_v2(bool enabled,
 					      int max_temp_decideg,
 					      bool currently_limited)
 {
+	/* Thermal protection always takes precedence over capacity state. */
+	if (enabled && max_temp_decideg > 0) {
+		if (temp_decideg >= max_temp_decideg)
+			return true;
+		if (currently_limited &&
+		    temp_decideg > max_temp_decideg - AURVY_CHARGE_TEMP_HYST_DECIDEG)
+			return true;
+	}
+
 	if (bypass) {
+		/* Never allow bypass to drain the battery below the safety floor. */
 		bypass_min_pct = clamp(bypass_min_pct,
 				       AURVY_CHARGE_BYPASS_MIN_LO,
 				       AURVY_CHARGE_BYPASS_MIN_HI);
-		/* Never allow bypass to drain the battery below the safety floor. */
-		if (capacity <= bypass_min_pct)
-			return false;
-		return true;
+		if (!currently_limited)
+			bypass_min_pct += AURVY_CHARGE_BYPASS_HYST_PCT;
+		return capacity > bypass_min_pct;
 	}
 
 	if (!enabled)
@@ -139,15 +149,6 @@ static inline bool aurvy_charge_eval_state_v2(bool enabled,
 	stop_pct = clamp(stop_pct, AURVY_CHARGE_STOP_MIN_PCT,
 			 AURVY_CHARGE_STOP_MAX_PCT);
 	resume_pct = clamp(resume_pct, 10, stop_pct - 1);
-
-	/* Thermal protection always takes precedence over capacity state. */
-	if (max_temp_decideg > 0) {
-		if (temp_decideg >= max_temp_decideg)
-			return true;
-		if (currently_limited &&
-		    temp_decideg > max_temp_decideg - AURVY_CHARGE_TEMP_HYST_DECIDEG)
-			return true;
-	}
 
 	if (capacity >= stop_pct)
 		return true;
@@ -189,6 +190,26 @@ static inline int aurvy_clamp_charge_current_ua(int requested_ua, int hw_max_ua)
 		return hw_max_ua;
 
 	return clamp(requested_ua, AURVY_CHARGE_CURR_MIN_UA, hw_max_ua);
+}
+
+/**
+ * aurvy_charge_current_needs_write - Decide whether to (re)write the cap.
+ * @cur_ua: Limit the charger reports now.
+ * @target_ua: Clamped cap to enforce (<=0 means no cap).
+ * @applied_ua: Cap last written by AURVY (0 if none).
+ *
+ * A limit below the last cap we wrote is vendor thermal throttling and is never
+ * raised, not even when the user raises the cap; the new cap applies once the
+ * throttling ends.
+ */
+static inline bool aurvy_charge_current_needs_write(int cur_ua, int target_ua,
+						    int applied_ua)
+{
+	if (target_ua <= 0)
+		return false;
+
+	return cur_ua > target_ua ||
+	       (applied_ua > 0 && applied_ua != target_ua && cur_ua >= applied_ua);
 }
 
 /**

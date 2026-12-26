@@ -457,58 +457,238 @@ verify_kmi() {
 
     local abi_xml="android/abi_gki_aarch64.xml"
     local symvers="$out_dir/vmlinux.symvers"
-    if [[ ! -f "$abi_xml" || ! -f "$symvers" ]]; then
-        log_err "Cannot verify KMI: missing $abi_xml or $symvers"
+    local kmi_gate="${KMI_GATE_FILE:-tools/aurvy/kmi_gate_x6882.json}"
+    if [[ ! -f "$abi_xml" || ! -f "$symvers" || ! -f "$kmi_gate" ]]; then
+        log_err "Cannot verify KMI: missing $abi_xml, $symvers, or $kmi_gate"
         exit 1
     fi
 
-    log_info "Verifying Android 12 GKI KMI symbol CRCs against $abi_xml..."
-    if [[ -f KMI_function_symbols_test.py ]] && python3 -c "import lxml, rich" >/dev/null 2>&1; then
-        python3 KMI_function_symbols_test.py "$abi_xml" "$symvers"
-    else
-        log_info "Using built-in Python stdlib KMI verifier..."
-        python3 - "$abi_xml" "$symvers" <<'PY'
+    log_info "Verifying strict X6882 GKI KMI gate ($kmi_gate) against $abi_xml and $symvers..."
+    python3 - "$abi_xml" "$symvers" "$kmi_gate" <<'PY'
 import itertools
+import json
 import sys
 import xml.etree.ElementTree as ET
 
-abi_xml, symvers_path = sys.argv[1], sys.argv[2]
-root = ET.parse(abi_xml).getroot()
-abi_syms = {
-    el.get("name"): int(el.get("crc"), 16)
+
+def parse_crc(value):
+    if isinstance(value, bool):
+        raise ValueError("unexpected boolean CRC")
+    if isinstance(value, int):
+        return value & 0xFFFFFFFF
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            raise ValueError("empty CRC string")
+        try:
+            return int(text, 0) & 0xFFFFFFFF
+        except ValueError:
+            return int(text, 16) & 0xFFFFFFFF
+    raise ValueError(f"unsupported CRC value: {value!r}")
+
+
+def crc_entry(value):
+    if isinstance(value, dict):
+        if "crc" not in value:
+            raise ValueError(f"CRC entry missing 'crc': {value!r}")
+        return parse_crc(value["crc"])
+    return parse_crc(value)
+
+
+def main():
+    abi_xml_path, symvers_path, gate_path = sys.argv[1:4]
+    errors = []
+
+    with open(gate_path, "r", encoding="utf-8") as f:
+        gate = json.load(f)
+
+    required = {}
+    for sym, value in gate.get("required_from_vmlinux", {}).items():
+        try:
+            required[sym] = crc_entry(value)
+        except Exception as exc:
+            errors.append(f"gate: bad required_from_vmlinux entry for {sym}: {exc}")
+
+    vendor_exports = gate.get("vendor_exports", {})
+    if not isinstance(vendor_exports, dict):
+        errors.append("gate: vendor_exports must be an object")
+        vendor_exports = {}
+
+    vendor_export_crcs = {}
+    for sym, value in gate.get("vendor_export_crcs", {}).items():
+        try:
+            vendor_export_crcs[sym] = crc_entry(value)
+        except Exception as exc:
+            errors.append(f"gate: bad vendor_export_crcs entry for {sym}: {exc}")
+    for sym in vendor_exports:
+        if sym not in vendor_export_crcs:
+            errors.append(f"gate: vendor export {sym} has no CRC entry")
+
+    weak_allowlist = gate.get("weak_allowlist", {})
+    if isinstance(weak_allowlist, dict):
+        weak = set(weak_allowlist)
+    elif isinstance(weak_allowlist, list):
+        weak = set(weak_allowlist)
+    else:
+        errors.append("gate: weak_allowlist must be an object or list")
+        weak = set()
+
+    for sym in sorted(weak):
+        if sym not in required:
+            errors.append(f"gate: weak-allowlisted {sym} is not in required_from_vmlinux")
+        entry = weak_allowlist.get(sym) if isinstance(weak_allowlist, dict) else None
+        if isinstance(entry, dict) and "crc" in entry:
+            try:
+                if parse_crc(entry["crc"]) != required[sym]:
+                    errors.append(
+                        f"gate: weak-allowlisted {sym} CRC differs between weak_allowlist and required_from_vmlinux"
+                    )
+            except Exception as exc:
+                errors.append(f"gate: bad weak_allowlist CRC for {sym}: {exc}")
+
+    dual = sorted(set(required) & set(vendor_exports))
+    if dual:
+        errors.append(
+            f"gate: {len(dual)} symbol(s) both required from vmlinux and exported by vendor modules: "
+            f"{', '.join(dual[:10])}"
+        )
+
+    try:
+        expected_ml = parse_crc(gate.get("module_layout_crc"))
+    except Exception as exc:
+        errors.append(f"gate: bad module_layout_crc: {exc}")
+        expected_ml = None
+
+    key_exports = {}
+    for sym, value in gate.get("key_exports", {}).items():
+        try:
+            key_exports[sym] = crc_entry(value)
+        except Exception as exc:
+            errors.append(f"gate: bad key_exports entry for {sym}: {exc}")
+
+    for sym in ("module_layout", "__stack_chk_guard", "__stack_chk_fail", "__cfi_slowpath"):
+        if sym not in key_exports:
+            errors.append(f"gate: key_exports missing {sym}")
+    if expected_ml is not None:
+        if "module_layout" in required and required["module_layout"] != expected_ml:
+            errors.append("gate: module_layout_crc differs from required_from_vmlinux entry")
+        if "module_layout" in key_exports and key_exports["module_layout"] != expected_ml:
+            errors.append("gate: module_layout_crc differs from key_exports entry")
+
+    root = ET.parse(abi_xml_path).getroot()
+    abi = {}
     for el in itertools.chain(
         root.findall(".//elf-function-symbols/elf-symbol"),
         root.findall(".//elf-variable-symbols/elf-symbol"),
+    ):
+        abi[el.get("name")] = int(el.get("crc"), 16)
+
+    built = {}
+    malformed = []
+    with open(symvers_path, "r", encoding="utf-8") as f:
+        for lineno, line in enumerate(f, 1):
+            parts = line.split()
+            if len(parts) < 2:
+                continue
+            try:
+                crc = int(parts[0], 16)
+            except ValueError:
+                malformed.append((lineno, line.rstrip()))
+                continue
+            built[parts[1]] = crc
+    if malformed:
+        errors.append(
+            f"vmlinux.symvers: {len(malformed)} malformed line(s), first: {malformed[0][0]}: {malformed[0][1]!r}"
+        )
+
+    print(f"KMI gate: {gate_path} (schema {gate.get('schema', 'unknown')})")
+    print(f"vmlinux.symvers: {len(built)} exported symbols; ABI XML: {len(abi)} symbols")
+
+    for sym in sorted(key_exports):
+        want = key_exports[sym]
+        got = built.get(sym)
+        if got is None:
+            errors.append(f"key export {sym} missing from vmlinux.symvers (want 0x{want:08x})")
+        elif got != want:
+            errors.append(f"key export {sym} CRC mismatch: got 0x{got:08x}, want 0x{want:08x}")
+
+    req_missing = []
+    req_mismatch = []
+    weak_missing = []
+    for sym, want in required.items():
+        got = built.get(sym)
+        if got is None:
+            if sym in weak:
+                weak_missing.append(sym)
+            else:
+                req_missing.append(sym)
+        elif got != want:
+            req_mismatch.append((sym, want, got))
+    if req_missing:
+        errors.append(
+            f"{len(req_missing)} required symbol(s) missing from vmlinux.symvers: "
+            f"{', '.join(req_missing[:15])}"
+        )
+    if req_mismatch:
+        detail = "; ".join(
+            f"{sym}: got 0x{got:08x}, want 0x{want:08x}" for sym, want, got in req_mismatch[:15]
+        )
+        errors.append(f"{len(req_mismatch)} required symbol CRC mismatch(es): {detail}")
+
+    abi_missing = sorted(set(abi) - set(built))
+    if abi_missing:
+        errors.append(
+            f"{len(abi_missing)} ABI XML symbol(s) missing from vmlinux.symvers: "
+            f"{', '.join(abi_missing[:15])}"
+        )
+    abi_mismatch = sorted(
+        (sym, abi[sym], built[sym])
+        for sym in (set(abi) & set(built))
+        if abi[sym] != built[sym]
     )
-}
-with open(symvers_path, "r", encoding="utf-8") as f:
-    built_syms = {
-        parts[1]: int(parts[0], 16)
-        for line in f
-        if len(parts := line.split()) >= 2
-    }
+    if abi_mismatch:
+        detail = "; ".join(
+            f"{sym}: got 0x{got:08x}, want 0x{want:08x}" for sym, want, got in abi_mismatch[:15]
+        )
+        errors.append(f"{len(abi_mismatch)} ABI XML CRC mismatch(es): {detail}")
 
-missing = sorted(abi_syms.keys() - built_syms.keys())
-if missing:
-    print(f"Warning: {len(missing)} ABI symbol(s) missing from vmlinux.symvers (first 10):")
-    for sym in missing[:10]:
-        print(" -", sym)
+    # Stock vendor modules export symbols their peers import. find_symbol() in
+    # kernel/module.c prefers vmlinux exports, so any built vmlinux export with
+    # the same name but a different CRC would break those stock modules.
+    vendor_overlap = sorted(set(vendor_exports) & set(built))
+    vendor_collisions = []
+    for sym in vendor_overlap:
+        expected_vendor = vendor_export_crcs.get(sym)
+        if expected_vendor is not None and built[sym] != expected_vendor:
+            vendor_collisions.append((sym, expected_vendor, built[sym]))
+    if vendor_collisions:
+        detail = "; ".join(
+            f"{sym}: vmlinux 0x{got:08x} vs vendor module 0x{want:08x}"
+            for sym, want, got in vendor_collisions[:15]
+        )
+        errors.append(f"{len(vendor_collisions)} vmlinux/vendor export CRC collision(s): {detail}")
 
-mismatches = sorted(
-    (sym, abi_syms[sym], built_syms[sym])
-    for sym in (abi_syms.keys() & built_syms.keys())
-    if abi_syms[sym] != built_syms[sym]
-)
-if not mismatches:
-    print(f"KMI OK: 0 CRC mismatches across {len(abi_syms & built_syms)} checked symbols.")
-    sys.exit(0)
+    if weak_missing:
+        print(f"Weak allowlist unresolved (allowed): {', '.join(sorted(weak_missing))}")
 
-print(f"ERROR: Found {len(mismatches)} KMI symbol CRC mismatch(es)!")
-for sym, expected, actual in mismatches[:30]:
-    print(f"  {sym}: expected 0x{expected:08x}, got 0x{actual:08x}")
-sys.exit(1)
+    if errors:
+        print(f"KMI FAIL: {len(errors)} violation(s):")
+        for err in errors:
+            print(f"  - {err}")
+        return 1
+
+    print(
+        f"KMI OK: module_layout=0x{built['module_layout']:08x}, "
+        f"required {len(required)} (0 missing, 0 CRC mismatches, {len(weak_missing)} weak allowed), "
+        f"ABI XML {len(abi)} (0 missing, 0 CRC mismatches), "
+        f"vendor exports {len(vendor_exports)} ({len(vendor_overlap)} vmlinux overlap, 0 CRC collisions)."
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
 PY
-    fi
 }
 
 # --- AnyKernel3 Packaging --------------------------------------------------

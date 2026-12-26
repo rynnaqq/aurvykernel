@@ -89,7 +89,13 @@ static void test_charge_hysteresis(void)
 	assert(!aurvy_charge_eval_state_v2(false, true, 15, 12, 340, 100, 95, 450, true));
 	/* Unsafe bypass_min_pct below 10% is clamped up to 10% */
 	assert(!aurvy_charge_eval_state_v2(false, true, 0, 10, 340, 100, 95, 450, true));
-	assert(aurvy_charge_eval_state_v2(false, true, 0, 11, 340, 100, 95, 450, false));
+	assert(aurvy_charge_eval_state_v2(false, true, 0, 11, 340, 100, 95, 450, true));
+	/* At the floor, charge a little past it before pausing again */
+	assert(!aurvy_charge_eval_state_v2(false, true, 15, 17, 340, 100, 95, 450, false));
+	assert(aurvy_charge_eval_state_v2(false, true, 15, 18, 340, 100, 95, 450, false));
+	assert(aurvy_charge_eval_state_v2(false, true, 15, 16, 340, 100, 95, 450, true));
+	/* The user's thermal guard still applies at the bypass floor */
+	assert(aurvy_charge_eval_state_v2(true, true, 15, 15, 500, 80, 75, 450, false));
 	printf("ok 2 - aurvy_charge_hysteresis_and_bypass_test\n");
 }
 
@@ -142,6 +148,24 @@ static void test_cool_charge_clamp(void)
 	printf("ok 5 - aurvy_cool_charge_clamp_test\n");
 }
 
+static void test_charge_current_needs_write(void)
+{
+	/* No cap requested */
+	assert(!aurvy_charge_current_needs_write(3000000, 0, 0));
+	/* First application, and a vendor driver raising it back above the cap */
+	assert(aurvy_charge_current_needs_write(3000000, 800000, 0));
+	assert(aurvy_charge_current_needs_write(3000000, 800000, 800000));
+	/* Already at the cap */
+	assert(!aurvy_charge_current_needs_write(800000, 800000, 800000));
+	/* Vendor thermal throttling below the cap must never be raised */
+	assert(!aurvy_charge_current_needs_write(500000, 800000, 800000));
+	/* The user raising an active cap takes effect */
+	assert(aurvy_charge_current_needs_write(800000, 1200000, 800000));
+	/* ... but not while thermal throttling holds the limit below our cap */
+	assert(!aurvy_charge_current_needs_write(500000, 1200000, 800000));
+	printf("ok 7 - aurvy_charge_current_needs_write_test\n");
+}
+
 static void test_sleep_drain_rate(void)
 {
 	assert(aurvy_calc_drain_rate_x100(0, 3600) == 0U);
@@ -155,13 +179,14 @@ static void test_sleep_drain_rate(void)
 
 int main(void)
 {
-	printf("TAP version 14\n1..6\n");
+	printf("TAP version 14\n1..7\n");
 	test_touch_boost_math();
 	test_charge_hysteresis();
 	test_thermal_boost_taper();
 	test_wakelock_protection();
 	test_cool_charge_clamp();
 	test_sleep_drain_rate();
+	test_charge_current_needs_write();
 	printf("PASS: all AURVY host logic unit tests succeeded.\n");
 	return 0;
 }

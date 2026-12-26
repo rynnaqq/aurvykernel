@@ -16,7 +16,7 @@
 ![Tested On](https://img.shields.io/badge/Tested-MediaTek%20Helio%20G99%20(MT6789)-orange)
 
 **Performance-first, stability-verified Android 12 GKI 2.0 (`5.10`) kernel** built on [`ramabondanp/android_kernel_common-5.10`](https://github.com/ramabondanp/android_kernel_common-5.10).  
-Strict `android/abi_gki_aarch64.xml` KMI compliance is enforced on every build so OEM vendor modules (`mali_kbase`, `ged`, `wlan_drv_gen4m`, `zram`, `ufs_mediatek_mod`, camera, fingerprint) load cleanly.
+Strict KMI compliance is enforced on every production build against the full `android/abi_gki_aarch64.xml` baseline (7,298 symbols) and the stock X6882 module corpus (`383` modules, `2,317` required vmlinux imports, `3,592` module-owned vendor exports) so OEM vendor modules (`mali_kbase`, `ged`, `wlan_drv_gen4m`, `zram`, `ufs_mediatek_mod`, camera, fingerprint) load cleanly.
 
 </div>
 

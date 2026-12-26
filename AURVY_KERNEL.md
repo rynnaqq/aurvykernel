@@ -75,7 +75,7 @@ Outputs are placed in `dist/`:
 
 ## GitHub Actions
 
-[`.github/workflows/build.yml`](.github/workflows/build.yml) automatically builds **both Vanilla and BakaSU + SUSFS in parallel** with cached kernel.org LLVM `23.1.3` + per-variant `ccache`, enforces Android 12 GKI KMI CRC verification (`0` mismatches), uploads separate artifacts (`AurvyKernel-Vanilla-*` and `AurvyKernel-BakaSU-*`), and publishes a combined GitHub Release on `v*` tags or manual `workflow_dispatch` with `publish_release: true`.
+[`.github/workflows/build.yml`](.github/workflows/build.yml) automatically builds **both Vanilla and BakaSU + SUSFS in parallel** with cached kernel.org LLVM `23.1.3` + per-variant `ccache`, enforces the strict X6882 KMI gate (`tools/aurvy/kmi_gate_x6882.json`: `383` stock modules, `2,317` required vmlinux CRCs, `3,592` vendor exports, plus all `7,298` ABI XML symbols — fail on any missing symbol or CRC mismatch/collision), uploads separate artifacts (`AurvyKernel-Vanilla-*` and `AurvyKernel-BakaSU-*`), and publishes a combined GitHub Release on `v*` tags or manual `workflow_dispatch` with `publish_release: true`.
 
 ## Syncing Upstream Updates
 
