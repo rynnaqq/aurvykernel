@@ -416,6 +416,7 @@ static ssize_t thermal_stats_reset_store(struct kobject *kobj,
 
 	mutex_lock(&thermal_lock);
 	thermal_samples = 0;
+	thermal_last_ns = ktime_get_ns();	/* count from now on */
 	for (i = 0; i < AURVY_TZ_NR; i++)
 		aurvy_tz[i].peak_mc = aurvy_tz[i].mc;
 	for (i = 0; i < ARRAY_SIZE(aurvy_bands); i++)
