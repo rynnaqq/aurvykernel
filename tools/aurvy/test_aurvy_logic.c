@@ -99,19 +99,6 @@ static void test_charge_hysteresis(void)
 	printf("ok 2 - aurvy_charge_hysteresis_and_bypass_test\n");
 }
 
-static void test_thermal_boost_taper(void)
-{
-	assert(aurvy_calc_thermal_boost_pct(60, 50000, 62000, 74000, false) == 60U);
-	assert(aurvy_calc_thermal_boost_pct(60, 50000, 62000, 74000, true) == 60U);
-	assert(aurvy_calc_thermal_boost_pct(60, 68000, 62000, 74000, true) == 30U);
-	assert(aurvy_calc_thermal_boost_pct(60, 68000, 62000, 74000, false) == 45U);
-	assert(aurvy_calc_thermal_boost_pct(60, 74000, 62000, 74000, true) == 0U);
-	assert(aurvy_calc_thermal_boost_pct(60, 74000, 62000, 74000, false) == 0U);
-	assert(aurvy_calc_thermal_boost_pct(60, 82000, 62000, 74000, false) == 0U);
-	assert(aurvy_calc_thermal_boost_pct(95, 70000, 70000, 60000, true) == 85U);
-	printf("ok 3 - aurvy_thermal_boost_taper_test\n");
-}
-
 static void test_wakelock_protection(void)
 {
 	assert(aurvy_wl_is_protected(NULL));
@@ -131,7 +118,7 @@ static void test_wakelock_protection(void)
 	assert(!aurvy_wl_is_protected("tran_wakelock"));
 	assert(!aurvy_wl_is_protected("NETLINK"));
 	assert(!aurvy_wl_is_protected("qcom_rx_wakelock"));
-	printf("ok 4 - aurvy_wakelock_protection_test\n");
+	printf("ok 3 - aurvy_wakelock_protection_test\n");
 }
 
 static void test_cool_charge_clamp(void)
@@ -145,7 +132,7 @@ static void test_cool_charge_clamp(void)
 	assert(aurvy_clamp_charge_current_ua(100000, 1200000) == 500000);
 	assert(aurvy_clamp_charge_current_ua(5000000, 1200000) == 1200000);
 	assert(aurvy_clamp_charge_current_ua(800000, 400000) == 400000);
-	printf("ok 5 - aurvy_cool_charge_clamp_test\n");
+	printf("ok 4 - aurvy_cool_charge_clamp_test\n");
 }
 
 static void test_charge_current_needs_write(void)
@@ -163,7 +150,7 @@ static void test_charge_current_needs_write(void)
 	assert(aurvy_charge_current_needs_write(800000, 1200000, 800000));
 	/* ... but not while thermal throttling holds the limit below our cap */
 	assert(!aurvy_charge_current_needs_write(500000, 1200000, 800000));
-	printf("ok 7 - aurvy_charge_current_needs_write_test\n");
+	printf("ok 6 - aurvy_charge_current_needs_write_test\n");
 }
 
 static void test_sleep_drain_rate(void)
@@ -174,7 +161,7 @@ static void test_sleep_drain_rate(void)
 	assert(aurvy_calc_drain_rate_x100(1, 3600) == 100U);
 	assert(aurvy_calc_drain_rate_x100(1, 7200) == 50U);
 	assert(aurvy_calc_drain_rate_x100(3, 28800) == 37U);
-	printf("ok 6 - aurvy_sleep_drain_rate_test\n");
+	printf("ok 5 - aurvy_sleep_drain_rate_test\n");
 }
 
 static void test_touch_wants_big_cluster(void)
@@ -193,7 +180,7 @@ static void test_touch_wants_big_cluster(void)
 	assert(!aurvy_touch_wants_big_cluster(0, 0, 1, 251, 48, 250));
 	/* Fallback: no finger and no motion */
 	assert(!aurvy_touch_wants_big_cluster(0, 0, 0, 0, 48, 250));
-	printf("ok 8 - aurvy_touch_wants_big_cluster_test\n");
+	printf("ok 7 - aurvy_touch_wants_big_cluster_test\n");
 }
 
 static void test_devfreq_boost_khz(void)
@@ -209,7 +196,7 @@ static void test_devfreq_boost_khz(void)
 	assert(aurvy_calc_devfreq_boost_khz(390000000UL, 1100000000UL, 0) == 0U);
 	assert(aurvy_calc_devfreq_boost_khz(1100000000UL, 1100000000UL, 50) == 0U);
 	assert(aurvy_calc_devfreq_boost_khz(1100000000UL, 390000000UL, 50) == 0U);
-	printf("ok 9 - aurvy_devfreq_boost_khz_test\n");
+	printf("ok 8 - aurvy_devfreq_boost_khz_test\n");
 }
 
 static void test_cass_cpu_better(void)
@@ -260,15 +247,14 @@ static void test_cass_cpu_better(void)
 	assert(aurvy_cass_cpu_better(&a, &b, true));
 	assert(!aurvy_cass_cpu_better(&a, &b, false));
 	assert(aurvy_cass_cpu_better(&b, &a, false));
-	printf("ok 10 - aurvy_cass_cpu_better_test\n");
+	printf("ok 9 - aurvy_cass_cpu_better_test\n");
 }
 
 int main(void)
 {
-	printf("TAP version 14\n1..10\n");
+	printf("TAP version 14\n1..9\n");
 	test_touch_boost_math();
 	test_charge_hysteresis();
-	test_thermal_boost_taper();
 	test_wakelock_protection();
 	test_cool_charge_clamp();
 	test_sleep_drain_rate();

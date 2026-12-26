@@ -1,0 +1,41 @@
+#!/bin/sh
+# Checks the numbers "aurvy_bench.sh show" prints for a made-up recording: 48 FPS
+# with the feature off, 58 FPS with it on, and a heat limit in the last two rounds.
+cd "$(dirname "$0")" || exit 1
+rec=$(mktemp) || exit 1
+trap 'rm -f "$rec"' EXIT
+
+awk 'BEGIN {
+    print "H gpu 19 2200000 8 GPU minimum 663 MHz"
+    for (w = 1; w <= 16; w++) {
+        round = int((w - 1) / 2); on = round % 4 == 1 || round % 4 == 2; hot = round >= 6
+        printf "S %d %d 60000 39000 1700000 %d 612000 %d %d %s -1000000 4000000 Discharging\n",
+            w, hot ? 82000 : 70000, hot ? 1300000 : 2200000, on ? 19 : 31, hot ? 18 : 0, hot ? "THERMAL_AP" : "-"
+        print "W", w, round, on, w * 5, w * 5 + 5
+        # The same layer twice (two refresh rates), and a smaller one that is not the game.
+        print "F", w, "10234:SurfaceView[com.example.game/x.Main](BLAST) 100 16:100"
+        if (on) print "F", w, "10234:SurfaceView[com.example.game/x.Main](BLAST) 190 16:187 33:3"
+        else print "F", w, "10234:SurfaceView[com.example.game/x.Main](BLAST) 140 16:128 50:12"
+        print "F", w, "10150:StatusBar 5 100:5"
+    }
+}' > "$rec"
+
+out=$(sh ./aurvy_bench.sh show "$rec")
+while read -r want; do
+    echo "$out" | tr -s ' ' | sed 's/^ //' | grep -qxF -- "$want" || {
+        echo "not ok - aurvy_bench_game_summary: missing \"$want\""
+        echo "$out"
+        exit 1
+    }
+done <<'WANT'
+GPU minimum 663 MHz, 8 minutes
+Game: com.example.game, 4240 frames
+Average FPS 48.0 58.0 ON better in every round
+1% low FPS 20.0 30.3 ON better in every round
+Dropped frames 5.0% 1.0%
+Freezes over 0.1 s 0 0
+Battery power 4.00 W 4.00 W
+Big cores: limited 25% of the time, down to 1300 MHz
+GPU: limited 25% of the time by THERMAL_AP (heat)
+WANT
+echo "ok - aurvy_bench_game_summary"
