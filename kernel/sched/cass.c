@@ -40,6 +40,7 @@ static int cass_select_cpu(struct task_struct *p, int prev_cpu, int sync)
 {
 	unsigned long uc_min = uclamp_eff_value(p, UCLAMP_MIN);
 	unsigned long uc_max = uclamp_eff_value(p, UCLAMP_MAX);
+	unsigned long task_util = task_util_est(p);
 	struct aurvy_cass_cand cand, best;
 	int cpu, best_cpu = -1;
 
@@ -48,16 +49,19 @@ static int cass_select_cpu(struct task_struct *p, int prev_cpu, int sync)
 
 	rcu_read_lock();	/* for idle_get_state() */
 	for_each_cpu_and(cpu, p->cpus_ptr, cpu_active_mask) {
-		unsigned long util = cpu_util_without(cpu, p) + task_util_est(p);
+		unsigned long other_util = cpu_util_without(cpu, p);
 		struct rq *rq = cpu_rq(cpu);
 
 		cand.has_rt = rq->rt.rt_nr_running;
-		cand.fits = util_fits_cpu(util, uc_min, uc_max, cpu);
+		/* uclamp describes the task alone; the CPU needs room for all. */
+		cand.fits = util_fits_cpu(task_util, uc_min, uc_max, cpu) &&
+			    fits_capacity(other_util + min(task_util, uc_max),
+					  capacity_of(cpu));
 		/*
 		 * Coarse steps on purpose: load averages are noisy, and tiny
 		 * tasks must tie here so that they can stay on little CPUs.
 		 */
-		cand.load = util * 16 / capacity_of(cpu);
+		cand.load = (other_util + task_util) * 16 / capacity_of(cpu);
 		cand.exit_lat = UINT_MAX;
 		if (available_idle_cpu(cpu)) {
 			struct cpuidle_state *idle = idle_get_state(rq);
