@@ -13,6 +13,7 @@
 #include <linux/types.h>
 #include <linux/kernel.h>
 #include <linux/math64.h>
+#include <linux/string.h>
 #endif
 
 #define AURVY_KERNEL_NAME		"AurvyKernelGoBrrrr"
@@ -24,6 +25,8 @@
 
 #define AURVY_CHARGE_STOP_MIN_PCT	50
 #define AURVY_CHARGE_STOP_MAX_PCT	100
+#define AURVY_CHARGE_BYPASS_MIN_LO	10
+#define AURVY_CHARGE_BYPASS_MIN_HI	50
 #define AURVY_CHARGE_TEMP_HYST_DECIDEG	20 /* 2.0 C hysteresis */
 
 /**
@@ -53,8 +56,52 @@ static inline unsigned int aurvy_calc_boost_freq(unsigned int min_freq,
 }
 
 /**
- * aurvy_charge_eval_state - Evaluate charging limit & thermal safety hysteresis.
+ * aurvy_calc_thermal_boost_pct - Taper touch boost percentage under thermal load.
+ * @base_pct: Configured boost percentage (clamped to 0..85%).
+ * @temp_mc: Current hardware sensor temperature in millidegrees C.
+ * @warm_mc: Temperature (mC) where thermal tapering begins.
+ * @hot_mc: Temperature (mC) where synthetic touch boost pauses completely.
+ * @is_big_cluster: True for highest-capacity performance cluster.
+ *
+ * Sheds big-cluster touch boost first (linearly to 0% by @hot_mc) so sustained
+ * gaming threads keep thermal headroom, while gently tapering the little
+ * cluster down to 50% of @base_pct before pausing at @hot_mc.
+ */
+static inline unsigned int aurvy_calc_thermal_boost_pct(unsigned int base_pct,
+							int temp_mc,
+							int warm_mc,
+							int hot_mc,
+							bool is_big_cluster)
+{
+	u64 span, above;
+
+	if (base_pct == 0)
+		return 0;
+
+	if (base_pct > AURVY_TOUCH_BOOST_MAX_PCT)
+		base_pct = AURVY_TOUCH_BOOST_MAX_PCT;
+
+	if (warm_mc <= 0 || hot_mc <= warm_mc || temp_mc < warm_mc)
+		return base_pct;
+
+	if (temp_mc >= hot_mc)
+		return 0;
+
+	span = (u64)(hot_mc - warm_mc);
+	above = (u64)(temp_mc - warm_mc);
+
+	if (is_big_cluster)
+		return (unsigned int)div_u64((u64)base_pct * (span - above), span);
+
+	/* Little cluster tapers gently from base_pct down to base_pct / 2 */
+	return base_pct - (unsigned int)div_u64((u64)base_pct * above, span * 2);
+}
+
+/**
+ * aurvy_charge_eval_state_v2 - Evaluate charging limit, bypass & thermal guard.
  * @enabled: Whether user enabled charging limit control.
+ * @bypass: Gaming bypass / battery-idle mode (pause charging while plugged in).
+ * @bypass_min_pct: Emergency battery % safety floor during bypass (10..50%).
  * @capacity: Current battery state-of-charge (0..100%).
  * @temp_decideg: Current battery temperature in tenths of degC (e.g. 350 = 35.0C).
  * @stop_pct: Charge cutoff percentage (clamped to 50..100%).
@@ -65,14 +112,26 @@ static inline unsigned int aurvy_calc_boost_freq(unsigned int min_freq,
  * Returns true if charging should be limited/paused, false if normal charging
  * should be allowed.
  */
-static inline bool aurvy_charge_eval_state(bool enabled,
-					   int capacity,
-					   int temp_decideg,
-					   int stop_pct,
-					   int resume_pct,
-					   int max_temp_decideg,
-					   bool currently_limited)
+static inline bool aurvy_charge_eval_state_v2(bool enabled,
+					      bool bypass,
+					      int bypass_min_pct,
+					      int capacity,
+					      int temp_decideg,
+					      int stop_pct,
+					      int resume_pct,
+					      int max_temp_decideg,
+					      bool currently_limited)
 {
+	if (bypass) {
+		bypass_min_pct = clamp(bypass_min_pct,
+				       AURVY_CHARGE_BYPASS_MIN_LO,
+				       AURVY_CHARGE_BYPASS_MIN_HI);
+		/* Never allow bypass to drain the battery below the safety floor. */
+		if (capacity <= bypass_min_pct)
+			return false;
+		return true;
+	}
+
 	if (!enabled)
 		return false;
 
@@ -94,6 +153,62 @@ static inline bool aurvy_charge_eval_state(bool enabled,
 
 	if (currently_limited && capacity > resume_pct)
 		return true;
+
+	return false;
+}
+
+static inline bool aurvy_charge_eval_state(bool enabled,
+					   int capacity,
+					   int temp_decideg,
+					   int stop_pct,
+					   int resume_pct,
+					   int max_temp_decideg,
+					   bool currently_limited)
+{
+	return aurvy_charge_eval_state_v2(enabled, false, 15, capacity,
+					  temp_decideg, stop_pct, resume_pct,
+					  max_temp_decideg, currently_limited);
+}
+
+/**
+ * aurvy_wl_is_protected - Protect essential system wakeup sources from blocking.
+ * @name: Wakeup source name.
+ *
+ * Returns true if blocking @name could break alarms, incoming calls, modem,
+ * power button, storage flush, or charging safety.
+ */
+static inline bool aurvy_wl_is_protected(const char *name)
+{
+	static const char *const protected_prefixes[] = {
+		"alarm",
+		"PowerManagerService",
+		"KeyEvents",
+		"power-key",
+		"power_key",
+		"autosleep",
+		"eventpoll",
+		"suspend_backoff",
+		"mtk_charger",
+		"battery",
+		"charger",
+		"usb",
+		"ccci",
+		"modem",
+		"ril",
+		"rtc",
+		"ufs",
+		"mmc",
+		NULL,
+	};
+	int i;
+
+	if (!name || !name[0])
+		return true;
+
+	for (i = 0; protected_prefixes[i]; i++) {
+		if (strstr(name, protected_prefixes[i]))
+			return true;
+	}
 
 	return false;
 }

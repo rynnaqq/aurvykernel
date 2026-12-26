@@ -26,10 +26,13 @@
 #include <linux/mutex.h>
 #include <linux/pm_qos.h>
 #include <linux/slab.h>
+#include <linux/string.h>
 #include <linux/suspend.h>
+#include <linux/thermal.h>
 #include <linux/workqueue.h>
 
-#define AURVY_MAX_POLICIES	8
+#define AURVY_MAX_POLICIES		8
+#define AURVY_THERMAL_SAMPLE_MS		500U
 
 struct aurvy_policy_slot {
 	bool active;
@@ -60,13 +63,45 @@ static bool boost_big_cluster = true;
 module_param(boost_big_cluster, bool, 0644);
 MODULE_PARM_DESC(boost_big_cluster, "Include highest-capacity CPU cluster");
 
+static bool thermal_aware = true;
+module_param(thermal_aware, bool, 0644);
+MODULE_PARM_DESC(thermal_aware, "Automatically taper boost under thermal load");
+
+static int temp_warm_mc = 62000;
+module_param(temp_warm_mc, int, 0644);
+MODULE_PARM_DESC(temp_warm_mc, "SoC temperature (mC) where touch boost begins tapering");
+
+static int temp_hot_mc = 74000;
+module_param(temp_hot_mc, int, 0644);
+MODULE_PARM_DESC(temp_hot_mc, "SoC temperature (mC) where touch boost pauses");
+
 static unsigned long boost_count;
 module_param(boost_count, ulong, 0444);
 MODULE_PARM_DESC(boost_count, "Total touch boost activations since boot");
 
+static unsigned long thermal_throttled_count;
+module_param(thermal_throttled_count, ulong, 0444);
+MODULE_PARM_DESC(thermal_throttled_count, "Boost activations scaled down by thermal guard");
+
 static unsigned int active_policies;
 module_param(active_policies, uint, 0444);
 MODULE_PARM_DESC(active_policies, "Number of CPUFreq policies attached");
+
+static int last_temp_mc;
+module_param(last_temp_mc, int, 0444);
+MODULE_PARM_DESC(last_temp_mc, "Last sampled hardware sensor temperature (mC)");
+
+static unsigned int effective_little_pct;
+module_param(effective_little_pct, uint, 0444);
+MODULE_PARM_DESC(effective_little_pct, "Effective little-cluster boost % after thermal scaling");
+
+static unsigned int effective_big_pct;
+module_param(effective_big_pct, uint, 0444);
+MODULE_PARM_DESC(effective_big_pct, "Effective big-cluster boost % after thermal scaling");
+
+static char thermal_zone_name[32] = "none";
+module_param_string(thermal_zone, thermal_zone_name, sizeof(thermal_zone_name), 0444);
+MODULE_PARM_DESC(thermal_zone, "Hardware thermal zone monitored for adaptive boost");
 
 static DEFINE_MUTEX(boost_lock);
 static struct aurvy_policy_slot slots[AURVY_MAX_POLICIES];
@@ -75,6 +110,62 @@ static struct work_struct boost_work;
 static struct delayed_work unboost_work;
 static atomic64_t last_boost_ns = ATOMIC64_INIT(0);
 static atomic_t is_suspended = ATOMIC_INIT(0);
+static struct thermal_zone_device *boost_tz;
+static bool boost_tz_is_battery;
+static s64 last_tz_sample_ns;
+static s64 last_tz_probe_ns;
+
+static const char *const aurvy_tz_candidates[] = {
+	"soc_max",
+	"cpu_big1",
+	"cpu_big0",
+	"mtktscpu",
+	"tsens_tz_sensor0",
+	"cpu-0-0",
+	"battery",
+	NULL,
+};
+
+static int aurvy_read_thermal_locked(void)
+{
+	s64 now_ns = ktime_get_ns();
+	int temp, i;
+
+	if (!boost_tz) {
+		/* Re-probe at most once every 5s until vendor thermal zones load */
+		if (last_tz_probe_ns &&
+		    now_ns - last_tz_probe_ns < 5LL * NSEC_PER_SEC)
+			return last_temp_mc;
+		last_tz_probe_ns = now_ns;
+
+		for (i = 0; aurvy_tz_candidates[i]; i++) {
+			struct thermal_zone_device *tz =
+				thermal_zone_get_zone_by_name(aurvy_tz_candidates[i]);
+
+			if (!IS_ERR_OR_NULL(tz)) {
+				boost_tz = tz;
+				boost_tz_is_battery =
+					!strcmp(aurvy_tz_candidates[i], "battery");
+				strscpy(thermal_zone_name,
+					aurvy_tz_candidates[i],
+					sizeof(thermal_zone_name));
+				break;
+			}
+		}
+		if (!boost_tz)
+			return 0;
+	}
+
+	if (last_tz_sample_ns &&
+	    now_ns - last_tz_sample_ns < (s64)AURVY_THERMAL_SAMPLE_MS * NSEC_PER_MSEC)
+		return last_temp_mc;
+
+	last_tz_sample_ns = now_ns;
+	if (!thermal_zone_get_temp(boost_tz, &temp) && temp > -40000 && temp < 150000)
+		last_temp_mc = temp;
+
+	return last_temp_mc;
+}
 
 static void aurvy_attach_policy_locked(struct cpufreq_policy *policy)
 {
@@ -164,8 +255,9 @@ static void aurvy_unboost_work_fn(struct work_struct *work)
 
 static void aurvy_boost_work_fn(struct work_struct *work)
 {
-	unsigned int dur_ms, pct, highest_max = 0;
-	int i;
+	unsigned int dur_ms, pct, little_pct, big_pct, highest_max = 0;
+	int temp_mc, warm_mc, hot_mc, i;
+	bool any_boosted = false;
 
 	if (!READ_ONCE(enabled) || atomic_read(&is_suspended))
 		return;
@@ -178,30 +270,75 @@ static void aurvy_boost_work_fn(struct work_struct *work)
 	if (active_policies == 0)
 		aurvy_scan_existing_policies_locked();
 
+	little_pct = pct;
+	big_pct = READ_ONCE(boost_big_cluster) ? pct : 0;
+
+	if (READ_ONCE(thermal_aware)) {
+		temp_mc = aurvy_read_thermal_locked();
+		warm_mc = READ_ONCE(temp_warm_mc);
+		hot_mc = READ_ONCE(temp_hot_mc);
+
+		/* Auto-scale thresholds if only a battery NTC fallback exists */
+		if (boost_tz_is_battery && warm_mc >= 50000) {
+			warm_mc = 42000;
+			hot_mc = 45000;
+		}
+
+		if (boost_tz && temp_mc > 0) {
+			little_pct = aurvy_calc_thermal_boost_pct(pct, temp_mc,
+								  warm_mc,
+								  hot_mc,
+								  false);
+			if (READ_ONCE(boost_big_cluster))
+				big_pct = aurvy_calc_thermal_boost_pct(pct,
+								       temp_mc,
+								       warm_mc,
+								       hot_mc,
+								       true);
+			if (little_pct < pct ||
+			    (READ_ONCE(boost_big_cluster) && big_pct < pct))
+				thermal_throttled_count++;
+		}
+	}
+
+	effective_little_pct = little_pct;
+	effective_big_pct = big_pct;
+
 	for (i = 0; i < AURVY_MAX_POLICIES; i++) {
 		if (slots[i].active && slots[i].max_freq > highest_max)
 			highest_max = slots[i].max_freq;
 	}
 
 	for (i = 0; i < AURVY_MAX_POLICIES; i++) {
-		unsigned int target;
+		unsigned int target_pct, target;
+		bool is_big;
 
 		if (!slots[i].active)
 			continue;
-		if (!READ_ONCE(boost_big_cluster) &&
-		    active_policies > 1 &&
-		    slots[i].max_freq == highest_max)
+
+		is_big = (active_policies > 1 &&
+			  slots[i].max_freq == highest_max);
+		target_pct = is_big ? big_pct : little_pct;
+
+		if (target_pct == 0) {
+			freq_qos_update_request(&slots[i].req,
+						FREQ_QOS_MIN_DEFAULT_VALUE);
 			continue;
+		}
 
 		target = aurvy_calc_boost_freq(slots[i].min_freq,
-					       slots[i].max_freq, pct);
+					       slots[i].max_freq, target_pct);
 		freq_qos_update_request(&slots[i].req, target);
+		any_boosted = true;
 	}
 
-	boost_count++;
+	if (any_boosted)
+		boost_count++;
 	mutex_unlock(&boost_lock);
 
-	mod_delayed_work(boost_wq, &unboost_work, msecs_to_jiffies(dur_ms));
+	if (any_boosted)
+		mod_delayed_work(boost_wq, &unboost_work,
+				 msecs_to_jiffies(dur_ms));
 }
 
 static int aurvy_cpufreq_policy_cb(struct notifier_block *nb,

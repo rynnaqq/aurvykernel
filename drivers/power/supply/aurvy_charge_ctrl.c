@@ -35,9 +35,37 @@ enum aurvy_charge_method {
 	AURVY_CHG_INPUT_CURRENT,
 };
 
+static DEFINE_MUTEX(charge_lock);
+static struct delayed_work charge_eval_work;
+static struct kobject *charge_kobj;
+static bool charge_wq_ready;
+
 static bool enabled;
-module_param(enabled, bool, 0644);
+static bool bypass;
+
+static int aurvy_charge_bool_set(const char *val, const struct kernel_param *kp)
+{
+	int ret = param_set_bool(val, kp);
+
+	if (!ret && READ_ONCE(charge_wq_ready))
+		mod_delayed_work(system_power_efficient_wq, &charge_eval_work, 0);
+	return ret;
+}
+
+static const struct kernel_param_ops aurvy_charge_bool_ops = {
+	.set = aurvy_charge_bool_set,
+	.get = param_get_bool,
+};
+
+module_param_cb(enabled, &aurvy_charge_bool_ops, &enabled, 0644);
 MODULE_PARM_DESC(enabled, "Enable AURVY charge limit & hysteresis control (0=stock)");
+
+module_param_cb(bypass, &aurvy_charge_bool_ops, &bypass, 0644);
+MODULE_PARM_DESC(bypass, "Gaming bypass / battery-idle mode while plugged in (0=off)");
+
+static int bypass_min_pct = 15;
+module_param(bypass_min_pct, int, 0644);
+MODULE_PARM_DESC(bypass_min_pct, "Minimum battery % safety floor during bypass (10..50)");
 
 static int stop_pct = 100;
 module_param(stop_pct, int, 0644);
@@ -51,11 +79,12 @@ static int max_temp_decideg = 450;
 module_param(max_temp_decideg, int, 0644);
 MODULE_PARM_DESC(max_temp_decideg, "Thermal charging pause threshold (tenths of C, e.g. 450=45.0C)");
 
-static DEFINE_MUTEX(charge_lock);
-static struct delayed_work charge_eval_work;
-static struct kobject *charge_kobj;
+static unsigned int enforce_interval_ms = 5000;
+module_param(enforce_interval_ms, uint, 0644);
+MODULE_PARM_DESC(enforce_interval_ms, "Periodic limit re-check interval in ms while actively limiting");
 
 static bool state_limited;
+static unsigned long enforce_count;
 static enum aurvy_charge_method active_method = AURVY_CHG_UNSUPPORTED;
 static char control_supply_name[32] = "none";
 static int saved_input_curr_ua = -1;
@@ -261,29 +290,65 @@ static void aurvy_charge_eval_work_fn(struct work_struct *work)
 			sizeof(control_supply_name));
 
 	if (cached_capacity >= 0) {
-		want_limit = aurvy_charge_eval_state(READ_ONCE(enabled),
-						     cached_capacity,
-						     cached_temp_decideg,
-						     READ_ONCE(stop_pct),
-						     READ_ONCE(resume_pct),
-						     READ_ONCE(max_temp_decideg),
-						     state_limited);
+		want_limit = aurvy_charge_eval_state_v2(READ_ONCE(enabled),
+							READ_ONCE(bypass),
+							READ_ONCE(bypass_min_pct),
+							cached_capacity,
+							cached_temp_decideg,
+							READ_ONCE(stop_pct),
+							READ_ONCE(resume_pct),
+							READ_ONCE(max_temp_decideg),
+							state_limited);
 
 		if (want_limit != state_limited) {
 			if (method != AURVY_CHG_UNSUPPORTED) {
 				aurvy_apply_limit_locked(ctrl_psy, method,
 							 want_limit);
 				state_limited = want_limit;
-				pr_info("aurvy_charge_ctrl: %s charging via %s (%s, cap=%d%%, temp=%d.%dC)\n",
+				pr_info("aurvy_charge_ctrl: %s charging via %s (%s, bypass=%d, cap=%d%%, temp=%d.%dC)\n",
 					want_limit ? "limiting" : "resuming",
 					aurvy_method_str(method),
 					control_supply_name,
+					READ_ONCE(bypass),
 					cached_capacity,
 					cached_temp_decideg / 10,
 					abs(cached_temp_decideg % 10));
 			} else if (want_limit) {
 				pr_info_once("aurvy_charge_ctrl: vendor power_supply exposes no writable standard charge control; telemetry-only mode\n");
 			}
+		} else if (want_limit && state_limited &&
+			   method == AURVY_CHG_INPUT_CURRENT && ctrl_psy) {
+			/*
+			 * Vendor charger daemons (e.g. mtk_charger_framework)
+			 * may periodically rewrite input_current_limit while
+			 * plugged in. Re-enforce 0 uA if it drifted back up.
+			 */
+			if (!power_supply_get_property(ctrl_psy,
+					POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
+					&val) && val.intval > 0) {
+				if (saved_input_curr_ua < 0)
+					saved_input_curr_ua = val.intval;
+				val.intval = 0;
+				power_supply_set_property(ctrl_psy,
+					POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
+					&val);
+				enforce_count++;
+			}
+		}
+
+		/*
+		 * Schedule periodic re-enforcement only while actively
+		 * limiting on a plugged-in charger so unplugged deep sleep
+		 * incurs zero wakeups.
+		 */
+		if (state_limited && method == AURVY_CHG_INPUT_CURRENT &&
+		    cached_status != POWER_SUPPLY_STATUS_DISCHARGING &&
+		    READ_ONCE(charge_wq_ready)) {
+			unsigned int iv = clamp(READ_ONCE(enforce_interval_ms),
+						1000U, 60000U);
+			mod_delayed_work(system_power_efficient_wq,
+					 &charge_eval_work,
+					 msecs_to_jiffies(iv));
 		}
 	}
 
@@ -315,10 +380,13 @@ static ssize_t status_show(struct kobject *kobj, struct kobj_attribute *attr,
 	mutex_lock(&charge_lock);
 	n = sysfs_emit(buf,
 		       "enabled=%d\n"
+		       "bypass=%d\n"
+		       "bypass_min_pct=%d\n"
 		       "control_supported=%d\n"
 		       "control_method=%s\n"
 		       "control_supply=%s\n"
 		       "state_limited=%d\n"
+		       "enforce_count=%lu\n"
 		       "stop_pct=%d\n"
 		       "resume_pct=%d\n"
 		       "max_temp_decideg=%d\n"
@@ -328,10 +396,13 @@ static ssize_t status_show(struct kobject *kobj, struct kobj_attribute *attr,
 		       "battery_voltage_uv=%d\n"
 		       "battery_current_ua=%d\n",
 		       READ_ONCE(enabled),
+		       READ_ONCE(bypass),
+		       READ_ONCE(bypass_min_pct),
 		       active_method != AURVY_CHG_UNSUPPORTED,
 		       aurvy_method_str(active_method),
 		       control_supply_name,
 		       state_limited,
+		       enforce_count,
 		       READ_ONCE(stop_pct),
 		       READ_ONCE(resume_pct),
 		       READ_ONCE(max_temp_decideg),
@@ -376,9 +447,10 @@ static int __init aurvy_charge_ctrl_init(void)
 		return ret;
 	}
 
+	WRITE_ONCE(charge_wq_ready, true);
 	schedule_delayed_work(&charge_eval_work, msecs_to_jiffies(3000));
-	pr_info("aurvy_charge_ctrl: initialized (enabled=%d, stop=%d%%, resume=%d%%, max_temp=%d.%dC)\n",
-		enabled, stop_pct, resume_pct,
+	pr_info("aurvy_charge_ctrl: initialized (enabled=%d, bypass=%d, stop=%d%%, resume=%d%%, max_temp=%d.%dC)\n",
+		enabled, bypass, stop_pct, resume_pct,
 		max_temp_decideg / 10, abs(max_temp_decideg % 10));
 	return 0;
 }
