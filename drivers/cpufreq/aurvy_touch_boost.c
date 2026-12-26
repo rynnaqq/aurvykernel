@@ -224,6 +224,29 @@ static void aurvy_expire_boosts_locked(void)
 		mod_delayed_work(boost_wq, &unboost_work, next - now);
 }
 
+/*
+ * If a floor leaves no step below a limit that lies between two steps, cpufreq
+ * raises the limit to the next step. Keep the floor on a step every limit allows.
+ */
+static unsigned int aurvy_cap_to_limits(struct cpufreq_policy *policy,
+					unsigned int khz)
+{
+	unsigned int limit = freq_qos_read_value(&policy->constraints,
+						 FREQ_QOS_MAX);
+	struct cpufreq_frequency_table *pos;
+	unsigned int top = 0;
+
+	if (!policy->freq_table)
+		return khz;
+
+	cpufreq_for_each_valid_entry(pos, policy->freq_table) {
+		if (pos->frequency <= limit)
+			top = max(top, pos->frequency);
+	}
+
+	return min(khz, top);
+}
+
 static void aurvy_unboost_work_fn(struct work_struct *work)
 {
 	mutex_lock(&boost_lock);
@@ -280,6 +303,7 @@ static void aurvy_boost_work_fn(struct work_struct *work)
 
 		target = aurvy_calc_boost_freq(slots[i].min_freq,
 					       slots[i].max_freq, target_pct);
+		target = aurvy_cap_to_limits(slots[i].policy, target);
 		freq_qos_update_request(&slots[i].req, target);
 		slots[i].until = jiffies + msecs_to_jiffies(dur_ms);
 		slots[i].boosted = true;
