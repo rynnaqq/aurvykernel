@@ -90,6 +90,26 @@ static void aurvy_charge_current_needs_write_test(struct kunit *test)
 	KUNIT_EXPECT_TRUE(test, aurvy_charge_current_needs_write(800000, 1200000, 800000));
 }
 
+static void aurvy_lazy_rcu_cb(struct rcu_head *head)
+{
+}
+
+static void aurvy_rcu_barrier_lazy_test(struct kunit *test)
+{
+	struct rcu_head head;
+	unsigned long start;
+
+	init_rcu_head_on_stack(&head);
+	/* Drain first so the lazy callback is alone on this CPU. */
+	rcu_barrier();
+	start = jiffies;
+	call_rcu_lazy(&head, aurvy_lazy_rcu_cb);
+	rcu_barrier();
+	/* Must not sit out the 5 s lazy flush timer. */
+	KUNIT_EXPECT_LT(test, jiffies - start, (unsigned long)HZ);
+	destroy_rcu_head_on_stack(&head);
+}
+
 static void aurvy_cool_charge_clamp_test(struct kunit *test)
 {
 	/* <= 0 or unknown hardware max disables cap cleanly */
@@ -181,6 +201,7 @@ static struct kunit_case aurvy_test_cases[] = {
 	KUNIT_CASE(aurvy_charge_hysteresis_test),
 	KUNIT_CASE(aurvy_cool_charge_clamp_test),
 	KUNIT_CASE(aurvy_charge_current_needs_write_test),
+	KUNIT_CASE(aurvy_rcu_barrier_lazy_test),
 	KUNIT_CASE(aurvy_sleep_drain_rate_test),
 	KUNIT_CASE(aurvy_wakelock_protection_test),
 	KUNIT_CASE(aurvy_identity_invariants_test),

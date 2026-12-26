@@ -3879,11 +3879,19 @@ static void rcu_barrier_func(void *cpu_in)
 {
 	uintptr_t cpu = (uintptr_t)cpu_in;
 	struct rcu_data *rdp = per_cpu_ptr(&rcu_data, cpu);
+	unsigned long flags;
+	bool was_alldone;
 
 	rcu_barrier_trace(TPS("IRQ"), -1, rcu_state.barrier_sequence);
 	rdp->barrier_head.func = rcu_barrier_callback;
 	debug_rcu_head_queue(&rdp->barrier_head);
 	rcu_nocb_lock(rdp);
+	/*
+	 * Lazy callbacks flushed into an idle ->cblist need a wakeup of their
+	 * own, or rcu_barrier() waits for the lazy flush timer to expire.
+	 */
+	was_alldone = rcu_segcblist_is_offloaded(&rdp->cblist) &&
+		      !rcu_segcblist_pend_cbs(&rdp->cblist);
 	WARN_ON_ONCE(!rcu_nocb_flush_bypass(rdp, NULL, jiffies));
 	if (rcu_segcblist_entrain(&rdp->cblist, &rdp->barrier_head)) {
 		atomic_inc(&rcu_state.barrier_cpu_count);
@@ -3892,7 +3900,12 @@ static void rcu_barrier_func(void *cpu_in)
 		rcu_barrier_trace(TPS("IRQNQ"), -1,
 				  rcu_state.barrier_sequence);
 	}
-	rcu_nocb_unlock(rdp);
+	if (was_alldone && rcu_segcblist_pend_cbs(&rdp->cblist)) {
+		local_save_flags(flags);
+		__call_rcu_nocb_wake(rdp, true, flags, false); /* unlocks */
+	} else {
+		rcu_nocb_unlock(rdp);
+	}
 }
 
 /**
