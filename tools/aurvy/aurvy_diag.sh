@@ -86,8 +86,7 @@ if [ -d /sys/module/aurvy_touch_boost/parameters ]; then
     echo "--- AURVY Touch Response Engine ---"
     for p in enabled duration_ms min_freq_pct cooldown_ms boost_big_cluster \
              smart_big_cluster big_move_px big_rapid_ms \
-             little_only_boost_count big_boost_count thermal_aware thermal_zone last_temp_mc effective_little_pct \
-             effective_big_pct thermal_throttled_count active_policies boost_count; do
+             little_only_boost_count big_boost_count active_policies boost_count; do
         printf "  %-24s: %s\n" "$p" "$(read_val /sys/module/aurvy_touch_boost/parameters/$p)"
     done
 fi

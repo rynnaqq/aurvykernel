@@ -57,17 +57,15 @@ BORE=$(cat /proc/sys/kernel/sched_bore 2>/dev/null)
 IDLE=$(cat /sys/devices/system/cpu/cpuidle/current_governor 2>/dev/null)
 WQPE=$(cat /sys/module/workqueue/parameters/power_efficient 2>/dev/null)
 APOL=$(cat /sys/module/aurvy_touch_boost/parameters/active_policies 2>/dev/null)
-TZ=$(cat /sys/module/aurvy_touch_boost/parameters/thermal_zone 2>/dev/null)
 BCNT=$(cat /sys/module/aurvy_touch_boost/parameters/boost_count 2>/dev/null)
-TCNT=$(cat /sys/module/aurvy_touch_boost/parameters/thermal_throttled_count 2>/dev/null)
 SMART=$(cat /sys/module/aurvy_touch_boost/parameters/smart_big_cluster 2>/dev/null)
 LCNT=$(cat /sys/module/aurvy_touch_boost/parameters/little_only_boost_count 2>/dev/null)
 GCNT=$(cat /sys/module/aurvy_touch_boost/parameters/big_boost_count 2>/dev/null)
-echo "  sched_bore=$BORE | cpuidle=$IDLE | wq_pe=$WQPE | touch_policies=$APOL | tz=$TZ | boosts=$BCNT | thermal_scaled=$TCNT"
+echo "  sched_bore=$BORE | cpuidle=$IDLE | wq_pe=$WQPE | touch_policies=$APOL | boosts=$BCNT"
 [ "$BORE" = "1" ] && ok "BORE 5.1.0 active" || fail "BORE inactive ($BORE)"
 [ "$IDLE" = "teo" ] && ok "TEO CPUIdle active" || warn "CPUIdle is $IDLE (expected teo)"
 [ "$WQPE" = "Y" ] && ok "Power-efficient workqueues active" || warn "wq power_efficient=$WQPE"
-[ "${APOL:-0}" -ge 2 ] 2>/dev/null && ok "Touch Boost v3 attached to $APOL CPU clusters (tz=$TZ)" || warn "Touch Boost active_policies=${APOL:-0} (touch screen once if 0)"
+[ "${APOL:-0}" -ge 2 ] 2>/dev/null && ok "Touch Boost v3 attached to $APOL CPU clusters" || warn "Touch Boost active_policies=${APOL:-0} (touch screen once if 0)"
 
 [ "$SMART" = "Y" ] && ok "Smart big-cluster boost on (little-only=$LCNT, with big=$GCNT)" || warn "smart_big_cluster=${SMART:-missing} (little-only=$LCNT, with big=$GCNT)"
 

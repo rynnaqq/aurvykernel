@@ -58,48 +58,6 @@ static inline unsigned int aurvy_calc_boost_freq(unsigned int min_freq,
 }
 
 /**
- * aurvy_calc_thermal_boost_pct - Taper touch boost percentage under thermal load.
- * @base_pct: Configured boost percentage (clamped to 0..85%).
- * @temp_mc: Current hardware sensor temperature in millidegrees C.
- * @warm_mc: Temperature (mC) where thermal tapering begins.
- * @hot_mc: Temperature (mC) where synthetic touch boost pauses completely.
- * @is_big_cluster: True for highest-capacity performance cluster.
- *
- * Sheds big-cluster touch boost first (linearly to 0% by @hot_mc) so sustained
- * gaming threads keep thermal headroom, while gently tapering the little
- * cluster down to 50% of @base_pct before pausing at @hot_mc.
- */
-static inline unsigned int aurvy_calc_thermal_boost_pct(unsigned int base_pct,
-							int temp_mc,
-							int warm_mc,
-							int hot_mc,
-							bool is_big_cluster)
-{
-	u64 span, above;
-
-	if (base_pct == 0)
-		return 0;
-
-	if (base_pct > AURVY_TOUCH_BOOST_MAX_PCT)
-		base_pct = AURVY_TOUCH_BOOST_MAX_PCT;
-
-	if (warm_mc <= 0 || hot_mc <= warm_mc || temp_mc < warm_mc)
-		return base_pct;
-
-	if (temp_mc >= hot_mc)
-		return 0;
-
-	span = (u64)(hot_mc - warm_mc);
-	above = (u64)(temp_mc - warm_mc);
-
-	if (is_big_cluster)
-		return (unsigned int)div_u64((u64)base_pct * (span - above), span);
-
-	/* Little cluster tapers gently from base_pct down to base_pct / 2 */
-	return base_pct - (unsigned int)div_u64((u64)base_pct * above, span * 2);
-}
-
-/**
  * aurvy_touch_wants_big_cluster - Does this touch justify boosting big cores?
  * @abs_dx: Distance moved on X since touch-down.
  * @abs_dy: Distance moved on Y since touch-down.

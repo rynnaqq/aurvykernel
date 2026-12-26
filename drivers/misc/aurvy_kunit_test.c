@@ -245,25 +245,6 @@ static void aurvy_sleep_drain_rate_test(struct kunit *test)
 	KUNIT_EXPECT_EQ(test, aurvy_calc_drain_rate_x100(3, 28800), 37U);
 }
 
-static void aurvy_thermal_boost_taper_test(struct kunit *test)
-{
-	/* Below warm threshold: full configured boost */
-	KUNIT_EXPECT_EQ(test, aurvy_calc_thermal_boost_pct(60, 50000, 62000, 74000, false), 60U);
-	KUNIT_EXPECT_EQ(test, aurvy_calc_thermal_boost_pct(60, 50000, 62000, 74000, true), 60U);
-
-	/* Midpoint between 62 C and 74 C (68 C): big -> 30%, little -> 45% */
-	KUNIT_EXPECT_EQ(test, aurvy_calc_thermal_boost_pct(60, 68000, 62000, 74000, true), 30U);
-	KUNIT_EXPECT_EQ(test, aurvy_calc_thermal_boost_pct(60, 68000, 62000, 74000, false), 45U);
-
-	/* At or above hot threshold: synthetic boost pauses completely */
-	KUNIT_EXPECT_EQ(test, aurvy_calc_thermal_boost_pct(60, 74000, 62000, 74000, true), 0U);
-	KUNIT_EXPECT_EQ(test, aurvy_calc_thermal_boost_pct(60, 74000, 62000, 74000, false), 0U);
-	KUNIT_EXPECT_EQ(test, aurvy_calc_thermal_boost_pct(60, 82000, 62000, 74000, false), 0U);
-
-	/* Invalid thresholds safely bypass taper while still clamping <= 85% */
-	KUNIT_EXPECT_EQ(test, aurvy_calc_thermal_boost_pct(95, 70000, 70000, 60000, true), 85U);
-}
-
 static void aurvy_wakelock_protection_test(struct kunit *test)
 {
 	/* Critical wakeup sources must ALWAYS be protected */
@@ -297,7 +278,6 @@ static void aurvy_identity_invariants_test(struct kunit *test)
 
 static struct kunit_case aurvy_test_cases[] = {
 	KUNIT_CASE(aurvy_touch_boost_math_test),
-	KUNIT_CASE(aurvy_thermal_boost_taper_test),
 	KUNIT_CASE(aurvy_charge_hysteresis_test),
 	KUNIT_CASE(aurvy_cool_charge_clamp_test),
 	KUNIT_CASE(aurvy_charge_current_needs_write_test),
