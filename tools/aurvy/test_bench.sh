@@ -53,3 +53,15 @@ case "$line$HOT" in
     "S 1 81000 -1 49000 "*1) echo "ok - aurvy_bench_real_temperature" ;;
     *) echo "not ok - aurvy_bench_real_temperature: $line"; exit 1 ;;
 esac
+
+# Transsion's cooler idles at 10000000000. Only a control that is really in use counts.
+eval "$(sed -n '/^frames()/,/^}/p' aurvy_bench.sh | sed "s|/sys/class/thermal|$dir|")"
+dumpsys() { :; }
+mkdir "$dir/cooling_device0" "$dir/cooling_device1"
+echo transsion-cooler > "$dir/cooling_device0/type"; echo 10000000000 > "$dir/cooling_device0/cur_state"
+echo thermal-cpufreq-1 > "$dir/cooling_device1/type"; echo 2 > "$dir/cooling_device1/cur_state"
+b=0 st=0 last=0
+frames > "$dir/out"
+used=$(grep '^C' "$dir/out")
+[ "$used" = "C 1 thermal-cpufreq-1" ] || { echo "not ok - aurvy_bench_heat_controls: $used"; exit 1; }
+echo "ok - aurvy_bench_heat_controls"

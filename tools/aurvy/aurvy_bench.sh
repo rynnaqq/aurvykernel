@@ -114,7 +114,8 @@ frames() {
     echo "W $w $b $st $last ${V%% *}"; last=${V%% *}
     for c in /sys/class/thermal/cooling_device*; do
         rd "$c/cur_state"
-        case "$V" in ''|0) ;; *) rd "$c/type"; echo "C $w $V" ;; esac
+        # Transsion's cooler idles at 10000000000, not at 0.
+        case "$V" in ''|0|10000000000) ;; *) rd "$c/type"; echo "C $w $V" ;; esac
     done
     dumpsys SurfaceFlinger --timestats -dump -clear -maxlayers 8 | awk -v w="$w" '
         /^uid = / { uid = $3 }
