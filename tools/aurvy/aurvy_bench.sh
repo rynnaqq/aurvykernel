@@ -1,14 +1,260 @@
 #!/system/bin/sh
-# AURVY Kernel Comparative Validation & Benchmark Harness
-# Usage on device (via adb shell su or Termux su):
-#   sh aurvy_bench.sh [optional_game_package_name]
+# AURVY Kernel benchmark, run as root on the phone.
 #
-# Captures reproducible measurements for comparing stock vs AURVY builds:
-#   - ZRAM compression ratio, CPU overhead proxy, and PSI memory stalls
-#   - Storage random/sequential read latency (non-destructive temp file)
-#   - Network RTT and jitter (20 ICMP probes)
-#   - Frame-time percentiles (50th/90th/95th/99th + jank %) via dumpsys gfxinfo
-#   - CPU/thermal/touch-boost counters
+# Game benchmark: open your game, start this, unplug the cable and play. It turns
+# one feature off and on in rounds (OFF ON ON OFF OFF ON ON OFF) and compares them.
+#   sh aurvy_bench.sh game [gpu|touch|cass|bore|ddr|none] [minutes]
+#        gpu = minimum GPU speed (GPU_PCT, default 60% of the top speed)
+#        none = only record. Default: gpu, 8 minutes
+#   sh aurvy_bench.sh show [file]   print the last result
+#   sh aurvy_bench.sh stop          stop early and put the setting back
+#
+# System snapshot (memory, storage, network, temperatures):
+#   sh aurvy_bench.sh [app_package_name]
+#   Frame times here cover normal apps only. Use "game" for games.
+
+DIR=/data/local/tmp/aurvy_bench
+GED=/sys/kernel/ged/hal
+GPUFREQ=/proc/gpufreqv2
+BATT=/sys/class/power_supply/battery
+
+die() { echo "$1"; exit 1; }
+
+# First line of a file in V, without starting a process. Empty if unreadable.
+rd() { V=; { read -r V < "$1"; } 2>/dev/null; }
+
+zone() {
+    for z in /sys/class/thermal/thermal_zone*; do
+        rd "$z/type"
+        [ "$V" = "$1" ] && { echo "$z/temp"; return; }
+    done
+}
+
+# Sets NODE, OFF, ON and WHAT for one feature.
+knob() {
+    NODE='' OFF='' ON='' WHAT='' K=$1
+    case "$K" in
+        gpu)
+            NODE=$GED/custom_boost_gpu_freq
+            rd "$NODE"; OFF=$V
+            # Slowest step that still reaches the wanted share of the top speed.
+            set -- $(awk -v pct="${GPU_PCT:-60}" '/freq/ {
+                gsub(/[^0-9]+/, " ")
+                if (!max) max = $2
+                if ($2 * 100 >= max * pct) { i = $1 + 0; f = $2 }
+            } END { if (f) print i, int(f / 1000) }' $GPUFREQ/gpu_working_opp_table 2>/dev/null)
+            ON=$1 WHAT="GPU minimum $2 MHz" ;;
+        touch) NODE=/sys/module/aurvy_touch_boost/parameters/enabled OFF=N ON=Y WHAT="Touch boost" ;;
+        cass) NODE=/proc/sys/kernel/sched_cass OFF=0 ON=1 WHAT="CASS" ;;
+        bore) NODE=/proc/sys/kernel/sched_burst_penalty_scale OFF=0 ON=1280 WHAT="BORE" ;;
+        ddr) NODE=/sys/module/aurvy_devfreq_boost/parameters/boost_ddr OFF=N ON=Y WHAT="DRAM boost" ;;
+        none) WHAT="Recording only"; return ;;
+        *) die "Unknown feature '$K'. Choose gpu, touch, cass, bore, ddr or none." ;;
+    esac
+    rd "$NODE"; ORIG=$V
+    [ -n "$ORIG" ] && [ -n "$OFF" ] && [ -n "$ON" ] || die "This phone or kernel has no switch for '$K'."
+}
+
+recorder() { rd $DIR/pid; [ -n "$V" ] && grep -q aurvy_bench "/proc/$V/cmdline" 2>/dev/null; }
+
+game() {
+    MIN=${2:-8}
+    case "$MIN" in *[!0-9]*) die "Minutes must be a number." ;; esac
+    [ "$MIN" -ge 4 ] && [ "$MIN" -le 60 ] || die "Choose 4 to 60 minutes."
+    [ "$(id -u)" = 0 ] || die "Run this as root (su)."
+    knob "${1:-gpu}"
+    recorder && die "Already recording. To stop it: sh $0 stop"
+    mkdir -p $DIR
+    setsid sh "$0" record "$K" "$MIN" </dev/null >$DIR/log 2>&1 &
+    echo "$WHAT: recording starts in 20 seconds and takes about $MIN minutes."
+    echo "Unplug the cable now and play normally. A notification tells you when it is done."
+    echo "Then plug in and run: sh $0 show"
+}
+
+stop() {
+    recorder || die "Nothing is recording."
+    kill "$V" && echo "Stopping. The setting is back in a second."
+}
+
+finish() {
+    [ -n "$NODE" ] && echo "$ORIG" > "$NODE"
+    [ -n "$WAS" ] || dumpsys SurfaceFlinger --timestats -disable -clear > /dev/null
+    rm -f $DIR/pid
+    cmd notification post -t "AURVY benchmark" aurvy "Finished. Plug in and run: show" > /dev/null 2>&1
+}
+
+pause() { p=0; while [ $p -lt "$1" ]; do sleep 1; p=$((p + 1)); done; }
+
+# S: window, chip/GPU/battery temperature, big cores now/limit, GPU now/minimum/limit
+# step/who limits it, battery current/voltage/status
+sample() {
+    rd "$ZS"; soc=${V:-0}; rd "$ZG"; gt=${V:-0}; rd "$ZB"; bt=${V:-0}
+    rd "$BIG/scaling_cur_freq"; cur=${V:-0}; rd "$BIG/scaling_max_freq"; max=${V:-0}
+    rd $GED/current_freqency; gf=${V#* }
+    fl=-1 lim=0 who=-
+    { while read -r id name x c f ce x; do
+        case "$id" in [0-9]*) ;; *) continue ;; esac
+        [ "$name" = FPSGO ] && fl=$f
+        # SEGMENT is this chip's own permanent top speed, not a limit on it.
+        [ "$name" != SEGMENT ] && [ "$ce" = 1 ] && [ "$c" -gt $lim ] && { lim=$c; who=$name; }
+    done < $GPUFREQ/limit_table; } 2>/dev/null
+    rd $BATT/current_now; ua=${V:-0}; rd $BATT/voltage_now; uv=${V:-0}; rd $BATT/status
+    echo "S $w $soc $gt $bt $cur $max ${gf:-0} $fl $lim $who $ua $uv ${V:-?}"
+    # The test adds load, so end it before anything gets damaged.
+    [ "$bt" -ge 48000 ] || [ "$soc" -ge 95000 ] && HOT=1
+}
+
+# W: window, round, state, start, end. C: heat controls in use. F: frames per layer.
+frames() {
+    rd /proc/uptime
+    echo "W $w $b $st $last ${V%% *}"; last=${V%% *}
+    for c in /sys/class/thermal/cooling_device*; do
+        rd "$c/cur_state"
+        case "$V" in ''|0) ;; *) rd "$c/type"; echo "C $w $V" ;; esac
+    done
+    dumpsys SurfaceFlinger --timestats -dump -clear -maxlayers 8 | awk -v w="$w" '
+        /^uid = / { uid = $3 }
+        /^layerName = / { name = substr($0, 13); sub(/#[0-9]+$/, "", name); gsub(/ /, "_", name) }
+        /^present2present histogram/ {
+            getline; n = 0; s = ""
+            for (i = 1; i <= NF; i++) { split($i, a, "ms="); if (a[2] + 0) { n += a[2]; s = s " " a[1] ":" a[2] } }
+            if (n) print "F", w, uid ":" name, n s
+        }'
+}
+
+record() {
+    knob "$1"; echo $$ > $DIR/pid
+    for BIG in /sys/devices/system/cpu/cpufreq/policy*; do :; done
+    ZS=$(zone soc_max) ZG=$(zone gpu1) ZB=$(zone battery)
+    WAS=$(dumpsys SurfaceFlinger --timestats -dump -maxlayers 0 | head -n 1)
+    trap finish EXIT; trap 'exit 1' HUP INT TERM
+    dumpsys SurfaceFlinger --timestats -enable -clear > /dev/null
+    OUT=$DIR/$(date +%Y%m%d-%H%M%S)-$K.txt
+    rd "$BIG/cpuinfo_max_freq"; echo "H $K ${ON:--} ${V:-0} $2 $WHAT" > "$OUT"
+    pause 20
+    b=0 w=0 last=0 HOT='' wins=$(($2 * 60 / 8 / 5 - 1))
+    while [ $b -lt 8 ] && [ -z "$HOT" ]; do
+        st=0; [ -n "$NODE" ] && case $((b % 4)) in
+            1|2) st=1; echo "$ON" > "$NODE" ;;
+            *) echo "$OFF" > "$NODE" ;;
+        esac
+        pause 5; frames > /dev/null     # settle, then start counting
+        n=0
+        while [ $n -lt $wins ] && [ -z "$HOT" ]; do
+            w=$((w + 1)); n=$((n + 1)); s=0
+            while [ $s -lt 5 ]; do sleep 1; sample; s=$((s + 1)); done
+            frames
+        done
+        b=$((b + 1))
+    done >> "$OUT"
+    if [ -n "$HOT" ]; then echo X >> "$OUT"; fi
+}
+
+show() {
+    f=${1:-$(ls -t $DIR/*.txt 2>/dev/null | head -n 1)}
+    [ -r "$f" ] || die "No recording found."
+    awk '
+    function add(k, w,   i, n, p, x) {
+        fr[k] += wf[w]; sec[k] += dt[w]; n = split(hs[w, game], p, " ")
+        for (i = 1; i <= n; i++) { split(p[i], x, ":"); h[k, x[1]] += x[2] }
+    }
+    function median(k,   ms, c) {
+        for (ms = 0; ms <= 1000; ms++) if ((k, ms) in h) { c += h[k, ms]; if (c >= fr[k] / 2) return ms }
+    }
+    function over(k, min,   ms, c) { for (ms = 0; ms <= 1000; ms++) if (ms >= min && (k, ms) in h) c += h[k, ms]; return c + 0 }
+    function fps(k) { return sec[k] ? fr[k] / sec[k] : 0 }
+    # Average speed of the slowest 1% of the frames.
+    function low(k,   ms, want, c, t, x) {
+        want = fr[k] / 100
+        for (ms = 1000; ms > 0 && c < want; ms--) if ((k, ms) in h) {
+            x = h[k, ms]; if (x > want - c) x = want - c
+            c += x; t += x * ms
+        }
+        return t ? 1000 * c / t : 0
+    }
+    function row(name, fmt, a, b, note) {
+        printf "%-20s %10s", name, sprintf(fmt, a)
+        if (kind != "none") printf " %10s", sprintf(fmt, b)
+        print (note ? "  " note : "")
+    }
+    function why(x) {
+        if (x ~ /THERMAL/) return x " (heat)"
+        if (x ~ /BATT|PBM/) return x " (battery protection)"
+        return x ~ /FPSGO|APIBOOST/ ? x " (game mode of the phone)" : x
+    }
+    function avg(s, k) { return n[k] ? s / n[k] : 0 }
+    # Only call a winner when every ON round beats every OFF round, or none does.
+    function verdict(what,   r, s, v, lo, hi, c) {
+        if (kind == "none") return ""
+        for (r = 0; r < 8; r++) if (wins[r] >= 2) {
+            s = rs[r]; v = what == "fps" ? fps("r" r) : low("r" r)
+            if (!c[s]++) lo[s] = hi[s] = v
+            if (v < lo[s]) lo[s] = v
+            if (v > hi[s]) hi[s] = v
+        }
+        if (c[0] < 3 || c[1] < 3) return "not enough play time"
+        if (lo[1] > hi[0]) return "ON better in every round"
+        if (hi[1] < lo[0]) return "ON worse in every round"
+        return "not certain, rounds overlap"
+    }
+    $1 == "H" { kind = $2; on = $3; cpumax = $4; min = $5; what = $6; for (i = 7; i <= NF; i++) what = what " " $i }
+    $1 == "S" { smp[++ns] = $0 }
+    $1 == "W" { W = $2; rd[W] = $3; st[W] = $4; dt[W] = $6 - $5 }
+    $1 == "C" { heat[$2] = heat[$2] " " $3 }
+    $1 == "F" { all[$3] += $4; k = $2 SUBSEP $3; fc[k] += $4; $1 = $2 = $3 = $4 = ""; hs[k] = hs[k] " " $0 }
+    $1 == "X" { hot = 1 }
+    END {
+        for (g in all) if (all[g] > all[game]) game = g
+        print what ", " min " minutes" (hot ? ", stopped early because the phone got too hot" : "")
+        if (!all[game]) { print "No frames recorded. Keep the game on screen while it records."; exit 1 }
+        for (w = 1; w <= W; w++) if ((w, game) in fc) {
+            wf[w] = fc[w, game]; wins[rd[w]]++; rs[rd[w]] = st[w]
+            add("all", w); add("s" st[w], w); add("r" rd[w], w)
+        }
+        for (i = 1; i <= ns; i++) {
+            split(smp[i], a, " "); w = a[2]; if (!wf[w]) continue
+            k = st[w]; n[k]++; N++
+            soc[k] += a[3]; if (a[3] > socm[k]) socm[k] = a[3]
+            bat[k] += a[5]; if (a[5] > batm[k]) batm[k] = a[5]
+            cpu[k] += a[6]; gpu[k] += a[8]; if (a[9] == on) kept[k]++
+            if (a[7] && a[7] < cpumax) { cap++; lim[w] = 1; if (!capm || a[7] < capm) capm = a[7] }
+            if (a[10] > 0) { gl++; who[a[11]]++; lim[w] = 1 }
+            if (a[14] == "Discharging") { pn[k]++; pw[k] += (a[12] < 0 ? -a[12] : a[12]) / 1e6 * a[13] / (a[13] > 1e5 ? 1e6 : 1e3) }
+        }
+        for (w = 1; w <= W; w++) if (wf[w]) {
+            V++; add("l" (lim[w] + 0), w)
+            m = split(heat[w], p, " "); for (i = 1; i <= m; i++) hc[p[i]]++
+        }
+        name = game; sub(/^[0-9]*:/, "", name); sub(/^[^[]*\[/, "", name); sub(/\/.*/, "", name)
+        print "Game: " name ", " all[game] " frames\n"
+        slow = median("all") * 1.5
+        if (kind == "none") printf "%-20s\n", ""; else printf "%-20s %10s %10s\n", "", "OFF", "ON"
+        row("Average FPS", "%.1f", fps("s0"), fps("s1"), verdict("fps"))
+        row("1% low FPS", "%.1f", low("s0"), low("s1"), verdict("low"))
+        row("Dropped frames", "%.1f%%", fr["s0"] ? over("s0", slow) * 100 / fr["s0"] : 0, fr["s1"] ? over("s1", slow) * 100 / fr["s1"] : 0)
+        row("Freezes over 0.1 s", "%d", over("s0", 100), over("s1", 100))
+        row("Chip average", "%.0f C", avg(soc[0], 0) / 1000, avg(soc[1], 1) / 1000)
+        row("Chip highest", "%.0f C", socm[0] / 1000, socm[1] / 1000)
+        row("Battery highest", "%.0f C", batm[0] / 1000, batm[1] / 1000)
+        row("GPU speed", "%.0f MHz", avg(gpu[0], 0) / 1000, avg(gpu[1], 1) / 1000)
+        row("Big core speed", "%.0f MHz", avg(cpu[0], 0) / 1000, avg(cpu[1], 1) / 1000)
+        if (pn[0] && (pn[1] || kind == "none")) row("Battery power", "%.2f W", pw[0] / pn[0], pn[1] ? pw[1] / pn[1] : 0)
+        else print "Battery power        not measured (the cable was plugged in)"
+        if (kind == "gpu" && n[1] && kept[1] < n[1] * 0.9)
+            printf "Note: something else on the phone changed the GPU minimum for %d%% of the ON time.\n", 100 - kept[1] * 100 / n[1]
+        print "\nSpeed limits while you played"
+        if (cap) printf "  Big cores: limited %d%% of the time, down to %d MHz\n", cap * 100 / N, capm / 1000
+        else print "  Big cores: never limited"
+        if (gl) { printf "  GPU: limited %d%% of the time by", gl * 100 / N; for (x in who) printf " %s", why(x); print "" }
+        else print "  GPU: never limited"
+        for (x in hc) printf "  Heat control %s: in use %d%% of the time\n", x, hc[x] * 100 / V
+        if (fr["l1"] && fr["l0"]) printf "  1%% low FPS: %.1f while limited, %.1f otherwise\n", low("l1"), low("l0")
+    }' "$f"
+}
+
+case "${1:-}" in
+    game|record|show|stop) "$@"; exit ;;
+esac
 
 PKG="${1:-}"
 TMP_FILE="/data/local/tmp/aurvy_io_bench.bin"
