@@ -117,6 +117,7 @@ jobs:
           AURVY_TOOLCHAIN_ROOT: ${{ runner.temp }}/aurvy-toolchain
           CCACHE_DIR: ${{ runner.temp }}/ccache-kunit
         run: |
+          set -o pipefail   # without it, "| tee" hides a failing test
           chmod +x ./build.sh
           ./build.sh \
             --variant vanilla \
