@@ -28,6 +28,7 @@
 #define AURVY_CHARGE_BYPASS_MIN_LO	10
 #define AURVY_CHARGE_BYPASS_MIN_HI	50
 #define AURVY_CHARGE_TEMP_HYST_DECIDEG	20 /* 2.0 C hysteresis */
+#define AURVY_CHARGE_CURR_MIN_UA	500000 /* 500 mA safe slow-charge floor */
 
 /**
  * aurvy_calc_boost_freq - Compute bounded CPU frequency floor for touch boost.
@@ -168,6 +169,51 @@ static inline bool aurvy_charge_eval_state(bool enabled,
 	return aurvy_charge_eval_state_v2(enabled, false, 15, capacity,
 					  temp_decideg, stop_pct, resume_pct,
 					  max_temp_decideg, currently_limited);
+}
+
+/**
+ * aurvy_clamp_charge_current_ua - Clamp an opt-in slow/cool charge current cap.
+ * @requested_ua: Requested max charge current in microamps (<=0 disables cap).
+ * @hw_max_ua: Hardware/stock max charge current reported by the charger IC.
+ *
+ * Returns 0 if the cap is disabled or @hw_max_ua is unknown/invalid.
+ * Otherwise returns a safe cap strictly <= @hw_max_ua (never overclocking
+ * charger current) and >= AURVY_CHARGE_CURR_MIN_UA (when hardware allows).
+ */
+static inline int aurvy_clamp_charge_current_ua(int requested_ua, int hw_max_ua)
+{
+	if (requested_ua <= 0 || hw_max_ua <= 0)
+		return 0;
+
+	if (hw_max_ua <= AURVY_CHARGE_CURR_MIN_UA)
+		return hw_max_ua;
+
+	return clamp(requested_ua, AURVY_CHARGE_CURR_MIN_UA, hw_max_ua);
+}
+
+/**
+ * aurvy_calc_drain_rate_x100 - Compute standby battery drain in 0.01 %/hr units.
+ * @delta_pct: Battery percentage lost during sleep (<=0 returns 0).
+ * @duration_sec: Sleep duration in seconds (0 returns 0 safely).
+ *
+ * Example: 1% lost over 7200s (2h) -> returns 50 (representing 0.50 %/hr).
+ */
+static inline unsigned int aurvy_calc_drain_rate_x100(int delta_pct,
+						      u64 duration_sec)
+{
+	u64 rate;
+
+	if (delta_pct <= 0 || duration_sec == 0)
+		return 0;
+
+	if (delta_pct > 100000)
+		delta_pct = 100000;
+
+	rate = div64_u64((u64)delta_pct * 360000ULL, duration_sec);
+	if (rate > 100000000ULL)
+		rate = 100000000ULL;
+
+	return (unsigned int)rate;
 }
 
 static inline bool aurvy_strcasestr(const char *haystack, const char *needle)

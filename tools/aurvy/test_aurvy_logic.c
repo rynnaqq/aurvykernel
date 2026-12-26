@@ -33,6 +33,11 @@ static inline u64 div_u64(u64 dividend, uint32_t divisor)
 	return dividend / divisor;
 }
 
+static inline u64 div64_u64(u64 dividend, u64 divisor)
+{
+	return dividend / divisor;
+}
+
 #include "../../include/linux/aurvy.h"
 
 static void test_touch_boost_math(void)
@@ -123,13 +128,40 @@ static void test_wakelock_protection(void)
 	printf("ok 4 - aurvy_wakelock_protection_test\n");
 }
 
+static void test_cool_charge_clamp(void)
+{
+	assert(aurvy_clamp_charge_current_ua(0, 1200000) == 0);
+	assert(aurvy_clamp_charge_current_ua(-500000, 1200000) == 0);
+	assert(aurvy_clamp_charge_current_ua(800000, 0) == 0);
+	assert(aurvy_clamp_charge_current_ua(800000, -95) == 0);
+	assert(aurvy_clamp_charge_current_ua(800000, 1200000) == 800000);
+	assert(aurvy_clamp_charge_current_ua(1000000, 3000000) == 1000000);
+	assert(aurvy_clamp_charge_current_ua(100000, 1200000) == 500000);
+	assert(aurvy_clamp_charge_current_ua(5000000, 1200000) == 1200000);
+	assert(aurvy_clamp_charge_current_ua(800000, 400000) == 400000);
+	printf("ok 5 - aurvy_cool_charge_clamp_test\n");
+}
+
+static void test_sleep_drain_rate(void)
+{
+	assert(aurvy_calc_drain_rate_x100(0, 3600) == 0U);
+	assert(aurvy_calc_drain_rate_x100(-3, 3600) == 0U);
+	assert(aurvy_calc_drain_rate_x100(2, 0) == 0U);
+	assert(aurvy_calc_drain_rate_x100(1, 3600) == 100U);
+	assert(aurvy_calc_drain_rate_x100(1, 7200) == 50U);
+	assert(aurvy_calc_drain_rate_x100(3, 28800) == 37U);
+	printf("ok 6 - aurvy_sleep_drain_rate_test\n");
+}
+
 int main(void)
 {
-	printf("TAP version 14\n1..4\n");
+	printf("TAP version 14\n1..6\n");
 	test_touch_boost_math();
 	test_charge_hysteresis();
 	test_thermal_boost_taper();
 	test_wakelock_protection();
+	test_cool_charge_clamp();
+	test_sleep_drain_rate();
 	printf("PASS: all AURVY host logic unit tests succeeded.\n");
 	return 0;
 }

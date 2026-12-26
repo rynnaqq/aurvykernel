@@ -124,6 +124,8 @@ echo "vm.page-cluster       : $(read_val /proc/sys/vm/page-cluster)"
 echo "vm.vfs_cache_pressure : $(read_val /proc/sys/vm/vfs_cache_pressure)"
 echo "vm.dirty_ratio        : $(read_val /proc/sys/vm/dirty_ratio)"
 echo "vm.dirty_bg_ratio     : $(read_val /proc/sys/vm/dirty_background_ratio)"
+echo "vm.watermark_boost    : $(read_val /proc/sys/vm/watermark_boost_factor)"
+echo "vm.compaction_proact  : $(read_val /proc/sys/vm/compaction_proactiveness)"
 if [ -d /sys/block/zram0 ]; then
     echo "zram0 comp_algorithm  : $(read_val /sys/block/zram0/comp_algorithm)"
     echo "zram0 disksize        : $(read_val /sys/block/zram0/disksize)"
@@ -145,6 +147,7 @@ echo "default_qdisc         : $(read_val /proc/sys/net/core/default_qdisc)"
 echo "tcp_fastopen          : $(read_val /proc/sys/net/ipv4/tcp_fastopen)"
 echo "tcp_mtu_probing       : $(read_val /proc/sys/net/ipv4/tcp_mtu_probing)"
 echo "tcp_no_metrics_save   : $(read_val /proc/sys/net/ipv4/tcp_no_metrics_save)"
+echo "tcp_slow_start_idle   : $(read_val /proc/sys/net/ipv4/tcp_slow_start_after_idle)"
 echo "tcp_fin_timeout       : $(read_val /proc/sys/net/ipv4/tcp_fin_timeout)"
 echo "tcp_max_syn_backlog   : $(read_val /proc/sys/net/ipv4/tcp_max_syn_backlog)"
 echo "netdev_max_backlog    : $(read_val /proc/sys/net/core/netdev_max_backlog)"
@@ -152,12 +155,17 @@ echo "somaxconn             : $(read_val /proc/sys/net/core/somaxconn)"
 for d in /sys/block/sda /sys/block/mmcblk0; do
     [ -d "$d" ] && echo "$(basename "$d"): sched=$(read_val "$d/queue/scheduler") | wbt_lat_usec=$(read_val "$d/queue/wbt_lat_usec") | ra_kb=$(read_val "$d/queue/read_ahead_kb")"
 done
+echo "extra filesystems     : $(grep -E 'btrfs|ntfs3|squashfs|f2fs|erofs' /proc/filesystems 2>/dev/null | awk '{print $NF}' | tr '\n' ' ')"
 
 sep "9. POWER & DEEP SLEEP (RCU_LAZY & SUSPEND)"
 echo "rcu_lazy_enable       : $(read_val /sys/module/rcutree/parameters/rcu_lazy_enable)"
 echo "jiffies_till_flush    : $(read_val /sys/module/rcutree/parameters/jiffies_till_flush)"
 if [ -d /sys/power/suspend_stats ]; then
     echo "suspend success/fail  : $(read_val /sys/power/suspend_stats/success) / $(read_val /sys/power/suspend_stats/fail)"
+fi
+if [ -r /sys/kernel/aurvy/sleep_report ]; then
+    echo "--- AURVY Standby Sleep Report ---"
+    cat /sys/kernel/aurvy/sleep_report 2>/dev/null
 fi
 if [ -d /sys/kernel/aurvy_wakelock ]; then
     echo "--- AURVY Wakelock Auditor & Safe Blocker ---"

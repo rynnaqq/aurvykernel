@@ -61,11 +61,29 @@ static const struct kernel_param_ops aurvy_charge_bool_ops = {
 	.get = param_get_bool,
 };
 
+static int aurvy_charge_int_set(const char *val, const struct kernel_param *kp)
+{
+	int ret = param_set_int(val, kp);
+
+	if (!ret && READ_ONCE(charge_wq_ready))
+		mod_delayed_work(system_power_efficient_wq, &charge_eval_work, 0);
+	return ret;
+}
+
+static const struct kernel_param_ops aurvy_charge_int_ops = {
+	.set = aurvy_charge_int_set,
+	.get = param_get_int,
+};
+
 module_param_cb(enabled, &aurvy_charge_bool_ops, &enabled, 0644);
 MODULE_PARM_DESC(enabled, "Enable AURVY charge limit & hysteresis control (0=stock)");
 
 module_param_cb(bypass, &aurvy_charge_bool_ops, &bypass, 0644);
 MODULE_PARM_DESC(bypass, "Gaming bypass / battery-idle mode while plugged in (0=off)");
+
+static int charge_current_ua;
+module_param_cb(charge_current_ua, &aurvy_charge_int_ops, &charge_current_ua, 0644);
+MODULE_PARM_DESC(charge_current_ua, "Opt-in cool/slow charge current cap in uA (0=stock fast charge, >=500000, <=hw max)");
 
 static int bypass_min_pct = 15;
 module_param(bypass_min_pct, int, 0644);
@@ -93,6 +111,12 @@ static enum aurvy_charge_method active_method = AURVY_CHG_UNSUPPORTED;
 static char control_supply_name[32] = "none";
 static char platform_attr_name[32] = "none";
 static int saved_input_curr_ua = -1;
+static bool curr_cap_supported;
+static bool curr_cap_applied;
+static char curr_supply_name[32] = "none";
+static int saved_chg_curr_max_ua = -1;
+static int applied_curr_ua;
+static unsigned long curr_enforce_count;
 static int cached_capacity = -1;
 static int cached_temp_decideg;
 static int cached_status = POWER_SUPPLY_STATUS_UNKNOWN;
@@ -267,6 +291,33 @@ static struct power_supply *aurvy_probe_control_psy(enum aurvy_charge_method *ou
 	return NULL;
 }
 
+static struct power_supply *aurvy_probe_curr_psy(int *cur_val_out)
+{
+	int i;
+
+	for (i = 0; charger_supply_candidates[i]; i++) {
+		union power_supply_propval val;
+		struct power_supply *psy =
+			power_supply_get_by_name(charger_supply_candidates[i]);
+
+		if (!psy)
+			continue;
+
+		if (power_supply_property_is_writeable(psy,
+				POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX) > 0 &&
+		    !power_supply_get_property(psy,
+				POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX,
+				&val) &&
+		    val.intval >= 0) {
+			if (cur_val_out)
+				*cur_val_out = val.intval;
+			return psy;
+		}
+		power_supply_put(psy);
+	}
+	return NULL;
+}
+
 static void aurvy_apply_limit_locked(struct power_supply *ctrl_psy,
 				     enum aurvy_charge_method method,
 				     bool want_limit)
@@ -346,9 +397,10 @@ static void aurvy_apply_limit_locked(struct power_supply *ctrl_psy,
 
 static void aurvy_charge_eval_work_fn(struct work_struct *work)
 {
-	struct power_supply *bat_psy, *ctrl_psy;
+	struct power_supply *bat_psy, *ctrl_psy, *curr_psy;
 	union power_supply_propval val;
 	enum aurvy_charge_method method;
+	int cur_chg_ua = 0;
 	bool want_limit;
 
 	mutex_lock(&charge_lock);
@@ -440,11 +492,94 @@ static void aurvy_charge_eval_work_fn(struct work_struct *work)
 		}
 
 		/*
+		 * Opt-in overnight cool/slow charge current cap. Strictly
+		 * clamped to [500 mA, hardware stock max] so it can never
+		 * force current above manufacturer safety limits.
+		 */
+		curr_psy = aurvy_probe_curr_psy(&cur_chg_ua);
+		curr_cap_supported = (curr_psy != NULL);
+		if (curr_psy && curr_psy->desc && curr_psy->desc->name)
+			strscpy(curr_supply_name, curr_psy->desc->name,
+				sizeof(curr_supply_name));
+		else
+			strscpy(curr_supply_name, "none",
+				sizeof(curr_supply_name));
+
+		if (curr_psy) {
+			int req_ua = READ_ONCE(charge_current_ua);
+
+			if (cached_status == POWER_SUPPLY_STATUS_DISCHARGING) {
+				if (curr_cap_applied && saved_chg_curr_max_ua > 0) {
+					val.intval = saved_chg_curr_max_ua;
+					power_supply_set_property(curr_psy,
+						POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX,
+						&val);
+				}
+				curr_cap_applied = false;
+				applied_curr_ua = 0;
+				saved_chg_curr_max_ua = -1;
+			} else if (req_ua <= 0) {
+				if (curr_cap_applied && saved_chg_curr_max_ua > 0) {
+					val.intval = saved_chg_curr_max_ua;
+					power_supply_set_property(curr_psy,
+						POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX,
+						&val);
+					pr_info("aurvy_charge_ctrl: restored stock charge current (%d uA) on %s\n",
+						saved_chg_curr_max_ua,
+						curr_supply_name);
+				}
+				curr_cap_applied = false;
+				applied_curr_ua = 0;
+				if (cur_chg_ua > 0)
+					saved_chg_curr_max_ua = cur_chg_ua;
+			} else if (!state_limited) {
+				int hw_cap;
+				int target_ua;
+
+				if (!curr_cap_applied && cur_chg_ua > 0)
+					saved_chg_curr_max_ua = cur_chg_ua;
+				else if (curr_cap_applied &&
+					 cur_chg_ua > applied_curr_ua &&
+					 cur_chg_ua > saved_chg_curr_max_ua)
+					saved_chg_curr_max_ua = cur_chg_ua;
+
+				hw_cap = saved_chg_curr_max_ua > 0 ?
+					 saved_chg_curr_max_ua : cur_chg_ua;
+				target_ua = aurvy_clamp_charge_current_ua(req_ua,
+									  hw_cap);
+
+				if (target_ua > 0 && cur_chg_ua != target_ua) {
+					val.intval = target_ua;
+					if (!power_supply_set_property(curr_psy,
+							POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX,
+							&val)) {
+						if (!curr_cap_applied ||
+						    applied_curr_ua != target_ua) {
+							pr_info("aurvy_charge_ctrl: cool-charge cap %d uA (hw_max=%d uA) on %s\n",
+								target_ua, hw_cap,
+								curr_supply_name);
+						} else {
+							curr_enforce_count++;
+						}
+						curr_cap_applied = true;
+						applied_curr_ua = target_ua;
+					}
+				} else if (target_ua > 0 &&
+					   cur_chg_ua == target_ua) {
+					curr_cap_applied = true;
+					applied_curr_ua = target_ua;
+				}
+			}
+			power_supply_put(curr_psy);
+		}
+
+		/*
 		 * Schedule periodic re-enforcement only while actively
 		 * limiting on a plugged-in charger so unplugged deep sleep
 		 * incurs zero wakeups.
 		 */
-		if (state_limited && method == AURVY_CHG_INPUT_CURRENT &&
+		if (((state_limited && method == AURVY_CHG_INPUT_CURRENT) ||
+		     curr_cap_applied) &&
 		    cached_status != POWER_SUPPLY_STATUS_DISCHARGING &&
 		    READ_ONCE(charge_wq_ready)) {
 			unsigned int iv = clamp(READ_ONCE(enforce_interval_ms),
@@ -490,6 +625,13 @@ static ssize_t status_show(struct kobject *kobj, struct kobj_attribute *attr,
 		       "control_supply=%s\n"
 		       "state_limited=%d\n"
 		       "enforce_count=%lu\n"
+		       "charge_current_ua=%d\n"
+		       "charge_current_supported=%d\n"
+		       "charge_current_supply=%s\n"
+		       "charge_current_active=%d\n"
+		       "charge_current_applied_ua=%d\n"
+		       "charge_current_hw_max_ua=%d\n"
+		       "charge_current_enforce_count=%lu\n"
 		       "stop_pct=%d\n"
 		       "resume_pct=%d\n"
 		       "max_temp_decideg=%d\n"
@@ -506,6 +648,13 @@ static ssize_t status_show(struct kobject *kobj, struct kobj_attribute *attr,
 		       control_supply_name,
 		       state_limited,
 		       enforce_count,
+		       READ_ONCE(charge_current_ua),
+		       curr_cap_supported,
+		       curr_supply_name,
+		       curr_cap_applied,
+		       applied_curr_ua,
+		       saved_chg_curr_max_ua > 0 ? saved_chg_curr_max_ua : 0,
+		       curr_enforce_count,
 		       READ_ONCE(stop_pct),
 		       READ_ONCE(resume_pct),
 		       READ_ONCE(max_temp_decideg),

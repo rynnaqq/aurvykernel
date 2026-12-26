@@ -69,6 +69,41 @@ static void aurvy_charge_hysteresis_test(struct kunit *test)
 	KUNIT_EXPECT_TRUE(test, aurvy_charge_eval_state_v2(false, true, 0, 11, 340, 100, 95, 450, false));
 }
 
+static void aurvy_cool_charge_clamp_test(struct kunit *test)
+{
+	/* <= 0 or unknown hardware max disables cap cleanly */
+	KUNIT_EXPECT_EQ(test, aurvy_clamp_charge_current_ua(0, 1200000), 0);
+	KUNIT_EXPECT_EQ(test, aurvy_clamp_charge_current_ua(-500000, 1200000), 0);
+	KUNIT_EXPECT_EQ(test, aurvy_clamp_charge_current_ua(800000, 0), 0);
+	KUNIT_EXPECT_EQ(test, aurvy_clamp_charge_current_ua(800000, -95), 0);
+
+	/* Normal overnight slow charge cap within [500 mA, hw_max] */
+	KUNIT_EXPECT_EQ(test, aurvy_clamp_charge_current_ua(800000, 1200000), 800000);
+	KUNIT_EXPECT_EQ(test, aurvy_clamp_charge_current_ua(1000000, 3000000), 1000000);
+
+	/* Clamped up to safe 500 mA floor, never stalls charging */
+	KUNIT_EXPECT_EQ(test, aurvy_clamp_charge_current_ua(100000, 1200000), 500000);
+
+	/* Strictly clamped <= hardware ceiling (never overcurrent) */
+	KUNIT_EXPECT_EQ(test, aurvy_clamp_charge_current_ua(5000000, 1200000), 1200000);
+	KUNIT_EXPECT_EQ(test, aurvy_clamp_charge_current_ua(800000, 400000), 400000);
+}
+
+static void aurvy_sleep_drain_rate_test(struct kunit *test)
+{
+	/* Zero/negative delta or zero duration returns 0 safely */
+	KUNIT_EXPECT_EQ(test, aurvy_calc_drain_rate_x100(0, 3600), 0U);
+	KUNIT_EXPECT_EQ(test, aurvy_calc_drain_rate_x100(-3, 3600), 0U);
+	KUNIT_EXPECT_EQ(test, aurvy_calc_drain_rate_x100(2, 0), 0U);
+
+	/* 1% over 1h -> 1.00 %/hr (100); 1% over 2h -> 0.50 %/hr (50) */
+	KUNIT_EXPECT_EQ(test, aurvy_calc_drain_rate_x100(1, 3600), 100U);
+	KUNIT_EXPECT_EQ(test, aurvy_calc_drain_rate_x100(1, 7200), 50U);
+
+	/* 3% over 8h overnight (28800s) -> 0.37 %/hr (37) */
+	KUNIT_EXPECT_EQ(test, aurvy_calc_drain_rate_x100(3, 28800), 37U);
+}
+
 static void aurvy_thermal_boost_taper_test(struct kunit *test)
 {
 	/* Below warm threshold: full configured boost */
@@ -123,6 +158,8 @@ static struct kunit_case aurvy_test_cases[] = {
 	KUNIT_CASE(aurvy_touch_boost_math_test),
 	KUNIT_CASE(aurvy_thermal_boost_taper_test),
 	KUNIT_CASE(aurvy_charge_hysteresis_test),
+	KUNIT_CASE(aurvy_cool_charge_clamp_test),
+	KUNIT_CASE(aurvy_sleep_drain_rate_test),
 	KUNIT_CASE(aurvy_wakelock_protection_test),
 	KUNIT_CASE(aurvy_identity_invariants_test),
 	{}
