@@ -45,6 +45,8 @@ struct aurvy_policy_slot {
 	unsigned int max_freq;
 	struct cpufreq_policy *policy;
 	struct freq_qos_request req;
+	bool boosted;
+	unsigned long until;	/* jiffies when the boost expires */
 };
 
 /* Touch tracking for one input device, serialized by its event_lock. */
@@ -149,7 +151,6 @@ static struct delayed_work unboost_work;
 static atomic64_t last_boost_ns = ATOMIC64_INIT(0);
 static atomic64_t last_big_ns = ATOMIC64_INIT(0);
 static atomic_t want_big = ATOMIC_INIT(0);
-static unsigned long big_until;	/* jiffies when the last big boost expires */
 static atomic_t is_suspended = ATOMIC_INIT(0);
 static struct thermal_zone_device *boost_tz;
 static bool boost_tz_is_battery;
@@ -281,16 +282,43 @@ static void aurvy_reset_boost_locked(void)
 	int i;
 
 	for (i = 0; i < AURVY_MAX_POLICIES; i++) {
-		if (slots[i].active)
+		if (!slots[i].boosted)
+			continue;
+		slots[i].boosted = false;
+		freq_qos_update_request(&slots[i].req,
+					FREQ_QOS_MIN_DEFAULT_VALUE);
+	}
+}
+
+/* Drop expired boosts and re-arm the work for the next one to expire. */
+static void aurvy_expire_boosts_locked(void)
+{
+	unsigned long now = jiffies, next = 0;
+	bool pending = false;
+	int i;
+
+	for (i = 0; i < AURVY_MAX_POLICIES; i++) {
+		if (!slots[i].boosted)
+			continue;
+
+		if (time_after_eq(now, slots[i].until)) {
+			slots[i].boosted = false;
 			freq_qos_update_request(&slots[i].req,
 						FREQ_QOS_MIN_DEFAULT_VALUE);
+		} else if (!pending || time_before(slots[i].until, next)) {
+			next = slots[i].until;
+			pending = true;
+		}
 	}
+
+	if (pending)
+		mod_delayed_work(boost_wq, &unboost_work, next - now);
 }
 
 static void aurvy_unboost_work_fn(struct work_struct *work)
 {
 	mutex_lock(&boost_lock);
-	aurvy_reset_boost_locked();
+	aurvy_expire_boosts_locked();
 	mutex_unlock(&boost_lock);
 }
 
@@ -362,14 +390,12 @@ static void aurvy_boost_work_fn(struct work_struct *work)
 			  slots[i].max_freq == highest_max);
 		target_pct = is_big ? big_pct : little_pct;
 
-		if (is_big && !big) {
-			/* Let an earlier big boost run out, but do not extend it. */
-			if (time_before(jiffies, big_until))
-				continue;
-			target_pct = 0;
-		}
+		/* A little-only touch leaves a running big boost to its own expiry. */
+		if (is_big && !big)
+			continue;
 
 		if (target_pct == 0) {
+			slots[i].boosted = false;
 			freq_qos_update_request(&slots[i].req,
 						FREQ_QOS_MIN_DEFAULT_VALUE);
 			continue;
@@ -378,23 +404,20 @@ static void aurvy_boost_work_fn(struct work_struct *work)
 		target = aurvy_calc_boost_freq(slots[i].min_freq,
 					       slots[i].max_freq, target_pct);
 		freq_qos_update_request(&slots[i].req, target);
+		slots[i].until = jiffies + msecs_to_jiffies(dur_ms);
+		slots[i].boosted = true;
 		any_boosted = true;
 		big_boosted |= is_big;
 	}
 
-	if (big_boosted) {
-		big_until = jiffies + msecs_to_jiffies(dur_ms);
+	if (big_boosted)
 		big_boost_count++;
-	} else if (any_boosted) {
+	else if (any_boosted)
 		little_only_boost_count++;
-	}
 	if (any_boosted)
 		boost_count++;
+	aurvy_expire_boosts_locked();
 	mutex_unlock(&boost_lock);
-
-	if (any_boosted)
-		mod_delayed_work(boost_wq, &unboost_work,
-				 msecs_to_jiffies(dur_ms));
 }
 
 static int aurvy_cpufreq_policy_cb(struct notifier_block *nb,
