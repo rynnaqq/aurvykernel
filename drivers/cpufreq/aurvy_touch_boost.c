@@ -58,7 +58,7 @@ struct aurvy_touch_dev {
 	bool touched;		/* contact or motion in this report */
 	bool lifted;		/* finger-up in this report */
 	s64 last_down_ns;
-	u64 since_prev_ms;	/* gap between the last two touch-downs */
+	u64 since_prev_ms;	/* gap before the touch-down in this report */
 };
 
 static bool enabled = true;
@@ -486,10 +486,13 @@ static void aurvy_track_contact(struct aurvy_touch_dev *td, bool down)
 static void aurvy_touch_report(struct aurvy_touch_dev *td)
 {
 	bool touched = td->touched, lifted = td->lifted, big = true;
+	u64 since_prev_ms = td->since_prev_ms;
 	int dx = 0, dy = 0;
 
 	td->touched = false;
 	td->lifted = false;
+	/* A rapid tap counts once, not for as long as the finger then rests. */
+	td->since_prev_ms = 0;
 	if (td->slot0_down) {
 		td->down_x = td->x;
 		td->down_y = td->y;
@@ -510,7 +513,7 @@ static void aurvy_touch_report(struct aurvy_touch_dev *td)
 		big = touched &&
 		      aurvy_touch_wants_big_cluster(dx, dy,
 						    hweight_long(td->fingers),
-						    td->since_prev_ms,
+						    since_prev_ms,
 						    READ_ONCE(big_move_px),
 						    READ_ONCE(big_rapid_ms));
 	}
