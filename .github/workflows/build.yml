@@ -245,6 +245,10 @@ jobs:
 
           ./build.sh "${ARGS[@]}"
 
+          if [[ "${INPUT_VARIANT}" == "bakasu" ]]; then
+            bash tools/aurvy/package_module.sh dist/AurvyControl-KSU-Module.zip
+          fi
+
           VARIANT_LABEL="Vanilla"
           [[ "${INPUT_VARIANT}" == "bakasu" ]] && VARIANT_LABEL="BakaSU"
 
@@ -288,6 +292,8 @@ jobs:
           path: |
             dist/AurvyKernel-*.zip
             dist/AurvyKernel-*.zip.sha256
+            dist/AurvyControl-KSU-Module.zip
+            dist/AurvyControl-KSU-Module.zip.sha256
             dist/BUILD_INFO-*.txt
             dist/defconfig-*
           retention-days: 30
@@ -354,5 +360,7 @@ jobs:
           files: |
             release-assets/AurvyKernel-*.zip
             release-assets/AurvyKernel-*.zip.sha256
+            release-assets/AurvyControl-KSU-Module.zip
+            release-assets/AurvyControl-KSU-Module.zip.sha256
             release-assets/BUILD_INFO-*.txt
             release-assets/defconfig-*
