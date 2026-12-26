@@ -48,7 +48,11 @@ module_param(min_age, ulong, 0600);
  *
  * 10 ms by default.
  */
+#ifdef CONFIG_AURVY_DAMON_TUNING
+static unsigned long quota_ms __read_mostly = 5;
+#else
 static unsigned long quota_ms __read_mostly = 10;
+#endif
 module_param(quota_ms, ulong, 0600);
 
 /*
@@ -59,9 +63,13 @@ module_param(quota_ms, ulong, 0600);
  * tried.  This can be used for limiting consumption of CPU and IO.  If this
  * value is zero, the limit is disabled.
  *
- * 128 MiB by default.
+ * 128 MiB by default (32 MiB with AURVY mobile tuning).
  */
+#ifdef CONFIG_AURVY_DAMON_TUNING
+static unsigned long quota_sz __read_mostly = 32 * 1024 * 1024;
+#else
 static unsigned long quota_sz __read_mostly = 128 * 1024 * 1024;
+#endif
 module_param(quota_sz, ulong, 0600);
 
 /*
@@ -83,7 +91,11 @@ module_param(quota_reset_interval_ms, ulong, 0600);
  * Minimal time to wait before checking the watermarks, when DAMON_RECLAIM is
  * enabled but inactive due to its watermarks rule.  5 seconds by default.
  */
+#ifdef CONFIG_AURVY_DAMON_TUNING
+static unsigned long wmarks_interval __read_mostly = 10000000;
+#else
 static unsigned long wmarks_interval __read_mostly = 5000000;
+#endif
 module_param(wmarks_interval, ulong, 0600);
 
 /*
@@ -91,9 +103,13 @@ module_param(wmarks_interval, ulong, 0600);
  *
  * If free memory of the system in bytes per thousand bytes is higher than
  * this, DAMON_RECLAIM becomes inactive, so it does nothing but periodically
- * checks the watermarks.  500 (50%) by default.
+ * checks the watermarks.  500 (50%) by default (250 / 25% with AURVY).
  */
+#ifdef CONFIG_AURVY_DAMON_TUNING
+static unsigned long wmarks_high __read_mostly = 250;
+#else
 static unsigned long wmarks_high __read_mostly = 500;
+#endif
 module_param(wmarks_high, ulong, 0600);
 
 /*
@@ -101,9 +117,13 @@ module_param(wmarks_high, ulong, 0600);
  *
  * If free memory of the system in bytes per thousand bytes is between this and
  * the low watermark, DAMON_RECLAIM becomes active, so starts the monitoring
- * and the reclaiming.  400 (40%) by default.
+ * and the reclaiming.  400 (40%) by default (150 / 15% with AURVY).
  */
+#ifdef CONFIG_AURVY_DAMON_TUNING
+static unsigned long wmarks_mid __read_mostly = 150;
+#else
 static unsigned long wmarks_mid __read_mostly = 400;
+#endif
 module_param(wmarks_mid, ulong, 0600);
 
 /*
@@ -112,18 +132,26 @@ module_param(wmarks_mid, ulong, 0600);
  * If free memory of the system in bytes per thousand bytes is lower than this,
  * DAMON_RECLAIM becomes inactive, so it does nothing but periodically checks
  * the watermarks.  In the case, the system falls back to the LRU-based page
- * granularity reclamation logic.  200 (20%) by default.
+ * granularity reclamation logic.  200 (20%) by default (50 / 5% with AURVY).
  */
+#ifdef CONFIG_AURVY_DAMON_TUNING
+static unsigned long wmarks_low __read_mostly = 50;
+#else
 static unsigned long wmarks_low __read_mostly = 200;
+#endif
 module_param(wmarks_low, ulong, 0600);
 
 /*
  * Sampling interval for the monitoring in microseconds.
  *
  * The sampling interval of DAMON for the cold memory monitoring.  Please refer
- * to the DAMON documentation for more detail.  5 ms by default.
+ * to the DAMON documentation for more detail.  5 ms by default (10 ms AURVY).
  */
+#ifdef CONFIG_AURVY_DAMON_TUNING
+static unsigned long sample_interval __read_mostly = 10000;
+#else
 static unsigned long sample_interval __read_mostly = 5000;
+#endif
 module_param(sample_interval, ulong, 0600);
 
 /*
@@ -132,7 +160,11 @@ module_param(sample_interval, ulong, 0600);
  * The aggregation interval of DAMON for the cold memory monitoring.  Please
  * refer to the DAMON documentation for more detail.  100 ms by default.
  */
+#ifdef CONFIG_AURVY_DAMON_TUNING
+static unsigned long aggr_interval __read_mostly = 200000;
+#else
 static unsigned long aggr_interval __read_mostly = 100000;
+#endif
 module_param(aggr_interval, ulong, 0600);
 
 /*
@@ -182,37 +214,37 @@ module_param(monitor_region_end, ulong, 0600);
  * Else, -1.
  */
 static int kdamond_pid __read_mostly = -1;
-module_param(kdamond_pid, int, 0400);
+module_param(kdamond_pid, int, 0444);
 
 /*
  * Number of memory regions that tried to be reclaimed.
  */
 static unsigned long nr_reclaim_tried_regions __read_mostly;
-module_param(nr_reclaim_tried_regions, ulong, 0400);
+module_param(nr_reclaim_tried_regions, ulong, 0444);
 
 /*
  * Total bytes of memory regions that tried to be reclaimed.
  */
 static unsigned long bytes_reclaim_tried_regions __read_mostly;
-module_param(bytes_reclaim_tried_regions, ulong, 0400);
+module_param(bytes_reclaim_tried_regions, ulong, 0444);
 
 /*
  * Number of memory regions that successfully be reclaimed.
  */
 static unsigned long nr_reclaimed_regions __read_mostly;
-module_param(nr_reclaimed_regions, ulong, 0400);
+module_param(nr_reclaimed_regions, ulong, 0444);
 
 /*
  * Total bytes of memory regions that successfully be reclaimed.
  */
 static unsigned long bytes_reclaimed_regions __read_mostly;
-module_param(bytes_reclaimed_regions, ulong, 0400);
+module_param(bytes_reclaimed_regions, ulong, 0444);
 
 /*
  * Number of times that the time/space quota limits have exceeded
  */
 static unsigned long nr_quota_exceeds __read_mostly;
-module_param(nr_quota_exceeds, ulong, 0400);
+module_param(nr_quota_exceeds, ulong, 0444);
 
 static struct damon_ctx *ctx;
 static struct damon_target *target;

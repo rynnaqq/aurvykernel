@@ -52,6 +52,10 @@ KBUILD_AFLAGS	+= $(compat_vdso)
 KBUILD_CFLAGS	+= $(call cc-option,-mabi=lp64)
 KBUILD_AFLAGS	+= $(call cc-option,-mabi=lp64)
 
+ifeq ($(CONFIG_AURVY_ARM64_CORTEX_TUNE),y)
+KBUILD_CFLAGS	+= $(call cc-option,-mtune=cortex-a76.cortex-a55,-mtune=cortex-a76)
+endif
+
 # Avoid generating .eh_frame* sections.
 KBUILD_CFLAGS	+= -fno-asynchronous-unwind-tables -fno-unwind-tables
 KBUILD_AFLAGS	+= -fno-asynchronous-unwind-tables -fno-unwind-tables

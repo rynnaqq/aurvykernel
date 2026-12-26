@@ -2187,3 +2187,12 @@ source "arch/arm64/kvm/Kconfig"
 if CRYPTO
 source "arch/arm64/crypto/Kconfig"
 endif
+
+config AURVY_ARM64_CORTEX_TUNE
+	bool "Tune ARM64 instruction scheduling for Cortex-A76/A55 big.LITTLE"
+	default n
+	help
+	  Passes -mtune=cortex-a76.cortex-a55 (falling back to -mtune=cortex-a76)
+	  without raising -march, keeping 100% ARMv8-A GKI binary compatibility
+	  across all arm64 devices while optimizing pipeline scheduling for
+	  Cortex-A76 + Cortex-A55 SoCs such as MediaTek Helio G99 / Dimensity.

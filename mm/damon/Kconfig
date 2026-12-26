@@ -85,4 +85,14 @@ config DAMON_RECLAIM
 	  reclamation under light memory pressure, while the traditional page
 	  scanning-based reclamation is used for heavy pressure.
 
+config AURVY_DAMON_TUNING
+	bool "AURVY mobile-calibrated DAMON_RECLAIM watermarks and quotas"
+	depends on DAMON_RECLAIM
+	default n
+	help
+	  Replaces server-oriented DAMON_RECLAIM defaults (50%/40%/20% free RAM,
+	  10ms/128MiB quotas) with Android-calibrated mobile ZRAM defaults
+	  (25%/15%/5% free RAM watermarks, 5ms/32MiB quotas, 10s check interval)
+	  while keeping DAMON_RECLAIM opt-in (enabled=N) at boot.
+
 endmenu
