@@ -100,6 +100,29 @@ static inline unsigned int aurvy_calc_thermal_boost_pct(unsigned int base_pct,
 }
 
 /**
+ * aurvy_touch_wants_big_cluster - Does this touch justify boosting big cores?
+ * @abs_dx: Distance moved on X since touch-down.
+ * @abs_dy: Distance moved on Y since touch-down.
+ * @active_fingers: Fingers on the screen.
+ * @since_prev_ms: Gap between the last two touch-downs (0 if there is none).
+ * @move_thresh_px: Swipe/scroll threshold.
+ * @rapid_ms: Rapid-tap threshold.
+ *
+ * Multi-touch, a swipe or rapid taps want the big cluster. A single light tap
+ * is served by the little cluster alone.
+ */
+static inline bool aurvy_touch_wants_big_cluster(int abs_dx, int abs_dy,
+						 unsigned int active_fingers,
+						 u64 since_prev_ms,
+						 unsigned int move_thresh_px,
+						 unsigned int rapid_ms)
+{
+	return active_fingers >= 2 ||
+	       (u64)abs_dx + abs_dy >= move_thresh_px ||
+	       (since_prev_ms > 0 && since_prev_ms <= rapid_ms);
+}
+
+/**
  * aurvy_charge_eval_state_v2 - Evaluate charging limit, bypass & thermal guard.
  * @enabled: Whether user enabled charging limit control.
  * @bypass: Gaming bypass / battery-idle mode (pause charging while plugged in).
