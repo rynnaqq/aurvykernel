@@ -61,8 +61,10 @@ static ssize_t features_show(struct kobject *kobj, struct kobj_attribute *attr,
 {
 	return sysfs_emit(buf,
 			  "bore=%d rcu_lazy=%d bbr3=%d blk_wbt=%d wq_pe=%d "
-			  "touch_boost=%d charge_ctrl=%d vm_tuning=%d "
-			  "net_tuning=%d arm64_ce=%d ksu=%d susfs=%d kunit=%d\n",
+			  "touch_boost=%d charge_ctrl=%d wl_blocker=%d "
+			  "vm_tuning=%d damon_tune=%d net_tuning=%d "
+			  "futex_waitv=1 o3=%d cortex_tune=%d arm64_ce=%d "
+			  "ksu=%d susfs=%d kunit=%d\n",
 			  IS_ENABLED(CONFIG_SCHED_BORE),
 			  IS_ENABLED(CONFIG_RCU_LAZY),
 			  IS_ENABLED(CONFIG_TCP_CONG_BBR3),
@@ -70,8 +72,12 @@ static ssize_t features_show(struct kobject *kobj, struct kobj_attribute *attr,
 			  IS_ENABLED(CONFIG_WQ_POWER_EFFICIENT_DEFAULT),
 			  IS_ENABLED(CONFIG_AURVY_TOUCH_BOOST),
 			  IS_ENABLED(CONFIG_AURVY_CHARGE_CTRL),
+			  IS_ENABLED(CONFIG_AURVY_WAKELOCK_BLOCKER),
 			  IS_ENABLED(CONFIG_AURVY_VM_TUNING),
+			  IS_ENABLED(CONFIG_AURVY_DAMON_TUNING),
 			  IS_ENABLED(CONFIG_AURVY_NET_TUNING),
+			  IS_ENABLED(CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE_O3),
+			  IS_ENABLED(CONFIG_AURVY_ARM64_CORTEX_TUNE),
 			  IS_ENABLED(CONFIG_CRYPTO_CHACHA20_NEON),
 			  IS_ENABLED(CONFIG_KSU),
 			  IS_ENABLED(CONFIG_KSU_SUSFS),

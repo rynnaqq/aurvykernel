@@ -58,6 +58,52 @@ static void aurvy_charge_hysteresis_test(struct kunit *test)
 
 	/* Invalid resume >= stop is clamped safely below stop */
 	KUNIT_EXPECT_FALSE(test, aurvy_charge_eval_state(true, 79, 320, 80, 90, 450, true));
+
+	/* Gaming bypass pauses charging even when enabled=false and cap < stop */
+	KUNIT_EXPECT_TRUE(test, aurvy_charge_eval_state_v2(false, true, 15, 45, 340, 100, 95, 450, false));
+	/* Emergency low-battery floor protects against draining dead during bypass */
+	KUNIT_EXPECT_FALSE(test, aurvy_charge_eval_state_v2(false, true, 15, 15, 340, 100, 95, 450, true));
+	KUNIT_EXPECT_FALSE(test, aurvy_charge_eval_state_v2(false, true, 15, 12, 340, 100, 95, 450, true));
+	/* Unsafe bypass_min_pct below 10% is clamped up to 10% */
+	KUNIT_EXPECT_FALSE(test, aurvy_charge_eval_state_v2(false, true, 0, 10, 340, 100, 95, 450, true));
+	KUNIT_EXPECT_TRUE(test, aurvy_charge_eval_state_v2(false, true, 0, 11, 340, 100, 95, 450, false));
+}
+
+static void aurvy_thermal_boost_taper_test(struct kunit *test)
+{
+	/* Below warm threshold: full configured boost */
+	KUNIT_EXPECT_EQ(test, aurvy_calc_thermal_boost_pct(60, 50000, 62000, 74000, false), 60U);
+	KUNIT_EXPECT_EQ(test, aurvy_calc_thermal_boost_pct(60, 50000, 62000, 74000, true), 60U);
+
+	/* Midpoint between 62 C and 74 C (68 C): big -> 30%, little -> 45% */
+	KUNIT_EXPECT_EQ(test, aurvy_calc_thermal_boost_pct(60, 68000, 62000, 74000, true), 30U);
+	KUNIT_EXPECT_EQ(test, aurvy_calc_thermal_boost_pct(60, 68000, 62000, 74000, false), 45U);
+
+	/* At or above hot threshold: synthetic boost pauses completely */
+	KUNIT_EXPECT_EQ(test, aurvy_calc_thermal_boost_pct(60, 74000, 62000, 74000, true), 0U);
+	KUNIT_EXPECT_EQ(test, aurvy_calc_thermal_boost_pct(60, 74000, 62000, 74000, false), 0U);
+	KUNIT_EXPECT_EQ(test, aurvy_calc_thermal_boost_pct(60, 82000, 62000, 74000, false), 0U);
+
+	/* Invalid thresholds safely bypass taper while still clamping <= 85% */
+	KUNIT_EXPECT_EQ(test, aurvy_calc_thermal_boost_pct(95, 70000, 70000, 60000, true), 85U);
+}
+
+static void aurvy_wakelock_protection_test(struct kunit *test)
+{
+	/* Critical wakeup sources must ALWAYS be protected */
+	KUNIT_EXPECT_TRUE(test, aurvy_wl_is_protected(NULL));
+	KUNIT_EXPECT_TRUE(test, aurvy_wl_is_protected(""));
+	KUNIT_EXPECT_TRUE(test, aurvy_wl_is_protected("alarmtimer.0.auto"));
+	KUNIT_EXPECT_TRUE(test, aurvy_wl_is_protected("PowerManagerService.WakeLocks"));
+	KUNIT_EXPECT_TRUE(test, aurvy_wl_is_protected("mtk_charger_wakelock"));
+	KUNIT_EXPECT_TRUE(test, aurvy_wl_is_protected("ccci_md1"));
+	KUNIT_EXPECT_TRUE(test, aurvy_wl_is_protected("usb_otg_wake"));
+	KUNIT_EXPECT_TRUE(test, aurvy_wl_is_protected("ufs_hba_wake"));
+
+	/* Non-critical noisy wakelocks may be listed by user */
+	KUNIT_EXPECT_FALSE(test, aurvy_wl_is_protected("wlan_rx_wake"));
+	KUNIT_EXPECT_FALSE(test, aurvy_wl_is_protected("NETLINK"));
+	KUNIT_EXPECT_FALSE(test, aurvy_wl_is_protected("qcom_rx_wakelock"));
 }
 
 static void aurvy_identity_invariants_test(struct kunit *test)
@@ -69,7 +115,9 @@ static void aurvy_identity_invariants_test(struct kunit *test)
 
 static struct kunit_case aurvy_test_cases[] = {
 	KUNIT_CASE(aurvy_touch_boost_math_test),
+	KUNIT_CASE(aurvy_thermal_boost_taper_test),
 	KUNIT_CASE(aurvy_charge_hysteresis_test),
+	KUNIT_CASE(aurvy_wakelock_protection_test),
 	KUNIT_CASE(aurvy_identity_invariants_test),
 	{}
 };

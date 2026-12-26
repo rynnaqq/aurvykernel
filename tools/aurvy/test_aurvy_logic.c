@@ -14,6 +14,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 /* Minimal host shims matching kernel <linux/types.h>, <linux/kernel.h>, <linux/math64.h> */
 typedef uint64_t u64;
@@ -75,14 +76,54 @@ static void test_charge_hysteresis(void)
 
 	/* Invalid resume >= stop is clamped safely below stop */
 	assert(!aurvy_charge_eval_state(true, 79, 320, 80, 90, 450, true));
-	printf("ok 2 - aurvy_charge_hysteresis_test\n");
+
+	/* Gaming bypass pauses charging even when enabled=false and cap < stop */
+	assert(aurvy_charge_eval_state_v2(false, true, 15, 45, 340, 100, 95, 450, false));
+	/* Emergency low-battery safety floor prevents draining dead during bypass */
+	assert(!aurvy_charge_eval_state_v2(false, true, 15, 15, 340, 100, 95, 450, true));
+	assert(!aurvy_charge_eval_state_v2(false, true, 15, 12, 340, 100, 95, 450, true));
+	/* Unsafe bypass_min_pct below 10% is clamped up to 10% */
+	assert(!aurvy_charge_eval_state_v2(false, true, 0, 10, 340, 100, 95, 450, true));
+	assert(aurvy_charge_eval_state_v2(false, true, 0, 11, 340, 100, 95, 450, false));
+	printf("ok 2 - aurvy_charge_hysteresis_and_bypass_test\n");
+}
+
+static void test_thermal_boost_taper(void)
+{
+	assert(aurvy_calc_thermal_boost_pct(60, 50000, 62000, 74000, false) == 60U);
+	assert(aurvy_calc_thermal_boost_pct(60, 50000, 62000, 74000, true) == 60U);
+	assert(aurvy_calc_thermal_boost_pct(60, 68000, 62000, 74000, true) == 30U);
+	assert(aurvy_calc_thermal_boost_pct(60, 68000, 62000, 74000, false) == 45U);
+	assert(aurvy_calc_thermal_boost_pct(60, 74000, 62000, 74000, true) == 0U);
+	assert(aurvy_calc_thermal_boost_pct(60, 74000, 62000, 74000, false) == 0U);
+	assert(aurvy_calc_thermal_boost_pct(60, 82000, 62000, 74000, false) == 0U);
+	assert(aurvy_calc_thermal_boost_pct(95, 70000, 70000, 60000, true) == 85U);
+	printf("ok 3 - aurvy_thermal_boost_taper_test\n");
+}
+
+static void test_wakelock_protection(void)
+{
+	assert(aurvy_wl_is_protected(NULL));
+	assert(aurvy_wl_is_protected(""));
+	assert(aurvy_wl_is_protected("alarmtimer.0.auto"));
+	assert(aurvy_wl_is_protected("PowerManagerService.WakeLocks"));
+	assert(aurvy_wl_is_protected("mtk_charger_wakelock"));
+	assert(aurvy_wl_is_protected("ccci_md1"));
+	assert(aurvy_wl_is_protected("usb_otg_wake"));
+	assert(aurvy_wl_is_protected("ufs_hba_wake"));
+	assert(!aurvy_wl_is_protected("wlan_rx_wake"));
+	assert(!aurvy_wl_is_protected("NETLINK"));
+	assert(!aurvy_wl_is_protected("qcom_rx_wakelock"));
+	printf("ok 4 - aurvy_wakelock_protection_test\n");
 }
 
 int main(void)
 {
-	printf("TAP version 14\n1..2\n");
+	printf("TAP version 14\n1..4\n");
 	test_touch_boost_math();
 	test_charge_hysteresis();
+	test_thermal_boost_taper();
+	test_wakelock_protection();
 	printf("PASS: all AURVY host logic unit tests succeeded.\n");
 	return 0;
 }

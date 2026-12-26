@@ -83,8 +83,10 @@ for p in /sys/devices/system/cpu/cpufreq/policy*; do
 done
 if [ -d /sys/module/aurvy_touch_boost/parameters ]; then
     echo "--- AURVY Touch Response Engine ---"
-    for p in enabled duration_ms min_freq_pct cooldown_ms boost_big_cluster active_policies boost_count; do
-        printf "  %-20s: %s\n" "$p" "$(read_val /sys/module/aurvy_touch_boost/parameters/$p)"
+    for p in enabled duration_ms min_freq_pct cooldown_ms boost_big_cluster \
+             thermal_aware thermal_zone last_temp_mc effective_little_pct \
+             effective_big_pct thermal_throttled_count active_policies boost_count; do
+        printf "  %-24s: %s\n" "$p" "$(read_val /sys/module/aurvy_touch_boost/parameters/$p)"
     done
 fi
 
@@ -130,6 +132,12 @@ fi
 echo "PSI memory            : $(read_val /proc/pressure/memory)"
 echo "PSI cpu               : $(read_val /proc/pressure/cpu)"
 echo "PSI io                : $(read_val /proc/pressure/io)"
+if [ -d /sys/module/damon_reclaim/parameters ]; then
+    echo "--- DAMON_RECLAIM Proactive Reclaim ---"
+    for p in enabled wmarks_high wmarks_mid wmarks_low quota_ms quota_sz nr_reclaimed_regions bytes_reclaimed_regions; do
+        printf "  %-24s: %s\n" "$p" "$(read_val /sys/module/damon_reclaim/parameters/$p)"
+    done
+fi
 
 sep "8. NETWORK ENGINE & STORAGE ENGINE"
 echo "tcp_congestion_control: $(read_val /proc/sys/net/ipv4/tcp_congestion_control)"
@@ -150,6 +158,13 @@ echo "rcu_lazy_enable       : $(read_val /sys/module/rcutree/parameters/rcu_lazy
 echo "jiffies_till_flush    : $(read_val /sys/module/rcutree/parameters/jiffies_till_flush)"
 if [ -d /sys/power/suspend_stats ]; then
     echo "suspend success/fail  : $(read_val /sys/power/suspend_stats/success) / $(read_val /sys/power/suspend_stats/fail)"
+fi
+if [ -d /sys/kernel/aurvy_wakelock ]; then
+    echo "--- AURVY Wakelock Auditor & Safe Blocker ---"
+    cat /sys/kernel/aurvy_wakelock/stats 2>/dev/null
+    echo "blocklist             : $(read_val /sys/kernel/aurvy_wakelock/blocklist)"
+    echo "--- Top Wakeup Sources ---"
+    head -n 9 /sys/kernel/aurvy_wakelock/top 2>/dev/null
 fi
 
 sep "10. KMI & VENDOR MODULE HEALTH"
