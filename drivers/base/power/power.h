@@ -131,6 +131,15 @@ extern void wakeup_source_sysfs_remove(struct wakeup_source *ws);
 
 extern int pm_wakeup_source_sysfs_add(struct device *parent);
 
+#ifdef CONFIG_AURVY_WAKELOCK_BLOCKER
+extern bool aurvy_wl_should_block_now(const char *name);
+extern bool aurvy_wl_is_listed(const char *name);
+extern ssize_t pm_aurvy_format_top_wakeup_sources(char *buf, size_t max_len);
+#else
+static inline bool aurvy_wl_should_block_now(const char *name) { return false; }
+static inline bool aurvy_wl_is_listed(const char *name) { return false; }
+#endif
+
 #else /* !CONFIG_PM_SLEEP */
 
 static inline void device_pm_sleep_init(struct device *dev) {}

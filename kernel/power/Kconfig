@@ -332,6 +332,17 @@ config WQ_POWER_EFFICIENT_DEFAULT
 
 	  If in doubt, say N.
 
+config AURVY_WAKELOCK_BLOCKER
+	bool "AURVY Wakelock Auditor & Safe Blocker"
+	depends on PM_SLEEP
+	default n
+	help
+	  Exposes /sys/kernel/aurvy_wakelock/{top,stats,enabled,blocklist} to
+	  audit top screen-off wakeup sources and optionally block noisy
+	  non-critical kernel wakelocks with an immutable safety allowlist for
+	  alarms, modem, power key, charging, and storage. KMI-safe (does not
+	  alter struct wakeup_source).
+
 config PM_GENERIC_DOMAINS_SLEEP
 	def_bool y
 	depends on PM_SLEEP && PM_GENERIC_DOMAINS

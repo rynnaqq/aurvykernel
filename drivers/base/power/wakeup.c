@@ -18,6 +18,7 @@
 #include <linux/irq.h>
 #include <linux/irqdesc.h>
 #include <linux/wakeup_reason.h>
+#include <linux/aurvy.h>
 #include <trace/events/power.h>
 
 #include "power.h"
@@ -642,6 +643,9 @@ void __pm_stay_awake(struct wakeup_source *ws)
 	if (!ws)
 		return;
 
+	if (aurvy_wl_should_block_now(ws->name))
+		return;
+
 	spin_lock_irqsave(&ws->lock, flags);
 
 	wakeup_source_report_event(ws, false);
@@ -828,6 +832,9 @@ void pm_wakeup_ws_event(struct wakeup_source *ws, unsigned int msec, bool hard)
 	unsigned long expires;
 
 	if (!ws)
+		return;
+
+	if (!hard && aurvy_wl_should_block_now(ws->name))
 		return;
 
 	spin_lock_irqsave(&ws->lock, flags);
@@ -1252,6 +1259,115 @@ static const struct file_operations wakeup_sources_stats_fops = {
 	.llseek = seq_lseek,
 	.release = seq_release_private,
 };
+
+#ifdef CONFIG_AURVY_WAKELOCK_BLOCKER
+#define AURVY_TOP_WS_MAX 16
+
+struct aurvy_ws_snap {
+	char name[64];
+	bool active;
+	bool is_protected;
+	bool is_blocked;
+	unsigned long active_count;
+	s64 total_ms;
+	s64 prevent_ms;
+};
+
+ssize_t pm_aurvy_format_top_wakeup_sources(char *buf, size_t max_len)
+{
+	struct aurvy_ws_snap *top;
+	struct wakeup_source *ws;
+	unsigned int count = 0, i, j;
+	ssize_t n = 0;
+	int srcuidx;
+
+	top = kcalloc(AURVY_TOP_WS_MAX, sizeof(*top), GFP_KERNEL);
+	if (!top)
+		return -ENOMEM;
+
+	srcuidx = srcu_read_lock(&wakeup_srcu);
+	list_for_each_entry_rcu_locked(ws, &wakeup_sources, entry) {
+		unsigned long flags;
+		ktime_t total_time, prevent_time;
+		unsigned long ac;
+		bool active;
+		s64 total_ms, prevent_ms;
+		int pos;
+
+		spin_lock_irqsave(&ws->lock, flags);
+		total_time = ws->total_time;
+		prevent_time = ws->prevent_sleep_time;
+		ac = ws->active_count;
+		active = ws->active;
+		if (active) {
+			ktime_t now = ktime_get();
+			ktime_t active_time = ktime_sub(now, ws->last_time);
+
+			total_time = ktime_add(total_time, active_time);
+			if (ws->autosleep_enabled)
+				prevent_time = ktime_add(prevent_time,
+					ktime_sub(now, ws->start_prevent_time));
+		}
+		spin_unlock_irqrestore(&ws->lock, flags);
+
+		total_ms = ktime_to_ms(total_time);
+		prevent_ms = ktime_to_ms(prevent_time);
+		if (!active && ac == 0 && total_ms == 0 && prevent_ms == 0)
+			continue;
+
+		pos = -1;
+		for (i = 0; i < count; i++) {
+			if (prevent_ms > top[i].prevent_ms ||
+			    (prevent_ms == top[i].prevent_ms &&
+			     total_ms > top[i].total_ms) ||
+			    (prevent_ms == top[i].prevent_ms &&
+			     total_ms == top[i].total_ms &&
+			     ac > top[i].active_count)) {
+				pos = i;
+				break;
+			}
+		}
+
+		if (pos < 0) {
+			if (count < AURVY_TOP_WS_MAX)
+				pos = count++;
+			else
+				continue;
+		} else {
+			if (count < AURVY_TOP_WS_MAX)
+				count++;
+			for (j = count - 1; j > pos; j--)
+				top[j] = top[j - 1];
+		}
+
+		strscpy(top[pos].name, ws->name ? ws->name : "unknown",
+			sizeof(top[pos].name));
+		top[pos].active = active;
+		top[pos].active_count = ac;
+		top[pos].total_ms = total_ms;
+		top[pos].prevent_ms = prevent_ms;
+		top[pos].is_protected = aurvy_wl_is_protected(top[pos].name);
+		top[pos].is_blocked = aurvy_wl_is_listed(top[pos].name);
+	}
+	srcu_read_unlock(&wakeup_srcu, srcuidx);
+
+	n += scnprintf(buf + n, max_len - n,
+		       "name\tactive\tcount\ttotal_ms\tprevent_ms\tprotected\tblocked\n");
+	for (i = 0; i < count && n < max_len - 1; i++) {
+		n += scnprintf(buf + n, max_len - n,
+			       "%s\t%d\t%lu\t%lld\t%lld\t%d\t%d\n",
+			       top[i].name, top[i].active ? 1 : 0,
+			       top[i].active_count,
+			       (long long)top[i].total_ms,
+			       (long long)top[i].prevent_ms,
+			       top[i].is_protected ? 1 : 0,
+			       top[i].is_blocked ? 1 : 0);
+	}
+
+	kfree(top);
+	return n;
+}
+#endif
 
 static int __init wakeup_sources_debugfs_init(void)
 {
