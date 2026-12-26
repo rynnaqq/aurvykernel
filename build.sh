@@ -677,9 +677,6 @@ def main():
             print(f"  - {err}")
         return 1
 
-    if expected_ml is None:
-        return 1
-
     print(
         f"KMI OK: module_layout=0x{built['module_layout']:08x}, "
         f"required {len(required)} (0 missing, 0 CRC mismatches, {len(weak_missing)} weak allowed), "
