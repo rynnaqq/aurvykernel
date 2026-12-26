@@ -16,7 +16,9 @@
 #include <linux/power_supply.h>
 #include <linux/suspend.h>
 #include <linux/sysfs.h>
+#include <linux/thermal.h>
 #include <linux/utsname.h>
+#include <linux/workqueue.h>
 #include <linux/aurvy.h>
 
 static struct kobject *aurvy_kobj;
@@ -41,6 +43,76 @@ static bool last_sleep_charging;
 static u64 total_sleep_sec;
 static u64 unplugged_sleep_sec;
 static int unplugged_delta_pct;
+
+/* Peak thermal monitor: sampled only while the system is awake. */
+#define AURVY_THERMAL_SAMPLE_MS	2000
+#define AURVY_TZ_NONE		INT_MIN
+
+enum { AURVY_TZ_SOC, AURVY_TZ_GPU, AURVY_TZ_PMIC, AURVY_TZ_BATTERY, AURVY_TZ_NR };
+
+static struct aurvy_tz {
+	const char *name;
+	int mc;
+	int peak_mc;
+} aurvy_tz[AURVY_TZ_NR] = {
+	[AURVY_TZ_SOC]		= { "soc_max", AURVY_TZ_NONE, AURVY_TZ_NONE },
+	[AURVY_TZ_GPU]		= { "gpu1", AURVY_TZ_NONE, AURVY_TZ_NONE },
+	[AURVY_TZ_PMIC]		= { "pmic6366_pmu", AURVY_TZ_NONE, AURVY_TZ_NONE },
+	[AURVY_TZ_BATTERY]	= { "battery", AURVY_TZ_NONE, AURVY_TZ_NONE },
+};
+
+static struct {
+	const char *name;
+	int zone;
+	int min_mc;
+	u64 ms;
+} aurvy_bands[] = {
+	{ "soc_ge_70c_sec", AURVY_TZ_SOC, 70000 },
+	{ "soc_ge_80c_sec", AURVY_TZ_SOC, 80000 },
+	{ "bat_ge_43c_sec", AURVY_TZ_BATTERY, 43000 },
+	{ "bat_ge_45c_sec", AURVY_TZ_BATTERY, 45000 },
+};
+
+static DEFINE_MUTEX(thermal_lock);
+static unsigned long thermal_samples;
+static s64 thermal_last_ns;
+
+static void aurvy_thermal_sample_fn(struct work_struct *work);
+static DECLARE_DELAYED_WORK(thermal_work, aurvy_thermal_sample_fn);
+
+static void aurvy_thermal_sample_fn(struct work_struct *work)
+{
+	s64 now_ns = ktime_get_ns();	/* does not advance during suspend */
+	u64 dt_ms = 0;
+	int i;
+
+	mutex_lock(&thermal_lock);
+	if (thermal_last_ns)
+		dt_ms = div_u64(now_ns - thermal_last_ns, NSEC_PER_MSEC);
+	thermal_last_ns = now_ns;
+	thermal_samples++;
+
+	for (i = 0; i < AURVY_TZ_NR; i++) {
+		/* Looked up every time: vendor zones register late. */
+		struct thermal_zone_device *tz =
+			thermal_zone_get_zone_by_name(aurvy_tz[i].name);
+		int mc;
+
+		if (IS_ERR(tz) || thermal_zone_get_temp(tz, &mc) ||
+		    mc <= -40000 || mc >= 150000)
+			mc = AURVY_TZ_NONE;
+		aurvy_tz[i].mc = mc;
+		aurvy_tz[i].peak_mc = max(aurvy_tz[i].peak_mc, mc);
+	}
+	for (i = 0; i < ARRAY_SIZE(aurvy_bands); i++) {
+		if (aurvy_tz[aurvy_bands[i].zone].mc >= aurvy_bands[i].min_mc)
+			aurvy_bands[i].ms += dt_ms;
+	}
+	mutex_unlock(&thermal_lock);
+
+	queue_delayed_work(system_power_efficient_wq, &thermal_work,
+			   msecs_to_jiffies(AURVY_THERMAL_SAMPLE_MS));
+}
 
 static const char *const aurvy_bat_names[] = {
 	"battery",
@@ -96,6 +168,11 @@ static bool aurvy_read_bat_snapshot(int *cap_out, int *uah_out,
 static int aurvy_pm_notifier_cb(struct notifier_block *nb,
 				unsigned long action, void *data)
 {
+	if (action == PM_SUSPEND_PREPARE)
+		cancel_delayed_work_sync(&thermal_work);
+	else if (action == PM_POST_SUSPEND)
+		queue_delayed_work(system_power_efficient_wq, &thermal_work, 0);
+
 	if (action == PM_SUSPEND_PREPARE) {
 		mutex_lock(&sleep_report_lock);
 		sleep_start_ns = ktime_get_boottime_ns();
@@ -297,6 +374,53 @@ static ssize_t cass_stats_show(struct kobject *kobj,
 static struct kobj_attribute aurvy_attr_cass_stats = __ATTR_RO(cass_stats);
 #endif
 
+static ssize_t thermal_stats_show(struct kobject *kobj,
+				  struct kobj_attribute *attr, char *buf)
+{
+	ssize_t n;
+	int i;
+
+	mutex_lock(&thermal_lock);
+	n = sysfs_emit(buf, "samples=%lu\n", thermal_samples);
+	for (i = 0; i < AURVY_TZ_NR; i++) {
+		const struct aurvy_tz *z = &aurvy_tz[i];
+
+		if (z->mc == AURVY_TZ_NONE)
+			n += sysfs_emit_at(buf, n, "%s_mc=missing\n", z->name);
+		else
+			n += sysfs_emit_at(buf, n, "%s_mc=%d\n", z->name, z->mc);
+		if (z->peak_mc == AURVY_TZ_NONE)
+			n += sysfs_emit_at(buf, n, "%s_peak_mc=missing\n", z->name);
+		else
+			n += sysfs_emit_at(buf, n, "%s_peak_mc=%d\n", z->name, z->peak_mc);
+	}
+	for (i = 0; i < ARRAY_SIZE(aurvy_bands); i++)
+		n += sysfs_emit_at(buf, n, "%s=%llu\n", aurvy_bands[i].name,
+				   div_u64(aurvy_bands[i].ms, MSEC_PER_SEC));
+	mutex_unlock(&thermal_lock);
+	return n;
+}
+
+static ssize_t thermal_stats_reset_store(struct kobject *kobj,
+					 struct kobj_attribute *attr,
+					 const char *buf, size_t count)
+{
+	bool reset;
+	int i;
+
+	if (kstrtobool(buf, &reset) || !reset)
+		return -EINVAL;
+
+	mutex_lock(&thermal_lock);
+	thermal_samples = 0;
+	for (i = 0; i < AURVY_TZ_NR; i++)
+		aurvy_tz[i].peak_mc = aurvy_tz[i].mc;
+	for (i = 0; i < ARRAY_SIZE(aurvy_bands); i++)
+		aurvy_bands[i].ms = 0;
+	mutex_unlock(&thermal_lock);
+	return count;
+}
+
 static struct kobj_attribute aurvy_attr_name = __ATTR_RO(name);
 static struct kobj_attribute aurvy_attr_release = __ATTR_RO(release);
 static struct kobj_attribute aurvy_attr_variant = __ATTR_RO(variant);
@@ -304,6 +428,8 @@ static struct kobj_attribute aurvy_attr_profile = __ATTR_RO(profile);
 static struct kobj_attribute aurvy_attr_kmi = __ATTR_RO(kmi_generation);
 static struct kobj_attribute aurvy_attr_features = __ATTR_RO(features);
 static struct kobj_attribute aurvy_attr_sleep_report = __ATTR_RO(sleep_report);
+static struct kobj_attribute aurvy_attr_thermal_stats = __ATTR_RO(thermal_stats);
+static struct kobj_attribute aurvy_attr_thermal_stats_reset = __ATTR_WO(thermal_stats_reset);
 
 static struct attribute *aurvy_attrs[] = {
 	&aurvy_attr_name.attr,
@@ -316,6 +442,8 @@ static struct attribute *aurvy_attrs[] = {
 #ifdef CONFIG_SCHED_CASS
 	&aurvy_attr_cass_stats.attr,
 #endif
+	&aurvy_attr_thermal_stats.attr,
+	&aurvy_attr_thermal_stats_reset.attr,
 	NULL,
 };
 
@@ -340,6 +468,9 @@ static int __init aurvy_info_init(void)
 
 	if (register_pm_notifier(&aurvy_pm_nb))
 		pr_warn("aurvy_info: failed to register PM notifier for sleep_report\n");
+
+	queue_delayed_work(system_power_efficient_wq, &thermal_work,
+			   msecs_to_jiffies(AURVY_THERMAL_SAMPLE_MS));
 
 	pr_info("aurvy_info: %s (%s) initialized\n",
 		AURVY_KERNEL_NAME, init_uts_ns.name.release);
