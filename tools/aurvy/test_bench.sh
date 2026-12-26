@@ -46,13 +46,19 @@ echo "ok - aurvy_bench_game_summary"
 eval "$(sed -n '/^rd()/p; /^sample()/,/^}/p' aurvy_bench.sh | sed "s|/sys/kernel/aurvy|$dir|")"
 echo -1 > "$dir/fake"
 printf 'soc_max_mc=81000\ngpu1_mc=missing\nbattery_mc=49000\n' > "$dir/thermal_stats"
-ZS=$dir/fake ZG=$dir/fake ZB=$dir/fake BIG=$dir GED=$dir GPUFREQ=$dir BATT=$dir w=1 HOT=
+ZS=$dir/fake ZG=$dir/fake ZB=$dir/fake BIG=$dir GED=$dir GPUFREQ=$dir BATT=$dir w=1 HOT= NODE=x
 sample > "$dir/out"
 read -r line < "$dir/out"
 case "$line$HOT" in
     "S 1 81000 -1 49000 "*1) echo "ok - aurvy_bench_real_temperature" ;;
     *) echo "not ok - aurvy_bench_real_temperature: $line"; exit 1 ;;
 esac
+
+# Recording alone adds no load, so there is no reason to stop it.
+HOT= NODE=
+sample > "$dir/out"
+[ -z "$HOT" ] || { echo "not ok - aurvy_bench_record_only_never_stops"; exit 1; }
+echo "ok - aurvy_bench_record_only_never_stops"
 
 # Transsion's cooler idles at 10000000000. Only a control that is really in use counts.
 eval "$(sed -n '/^frames()/,/^}/p' aurvy_bench.sh | sed "s|/sys/class/thermal|$dir|")"

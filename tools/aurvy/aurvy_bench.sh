@@ -5,7 +5,8 @@
 # one feature off and on in rounds (OFF ON ON OFF OFF ON ON OFF) and compares them.
 #   sh aurvy_bench.sh game [gpu|touch|cass|bore|ddr|none] [minutes]
 #        gpu = minimum GPU speed (GPU_PCT, default 60% of the top speed)
-#        none = only record. Default: gpu, 8 minutes
+#        none = only record, and never stop early. Default: gpu, 8 minutes
+#        Raw numbers for a closer look are saved next to the result (.why, .log).
 #   sh aurvy_bench.sh show [file]   print the last result
 #   sh aurvy_bench.sh stop          stop early and put the setting back
 #
@@ -78,6 +79,7 @@ stop() {
 
 finish() {
     [ -n "$NODE" ] && echo "$ORIG" > "$NODE"
+    kill "$KLOG" 2>/dev/null
     [ -n "$WAS" ] || dumpsys SurfaceFlinger --timestats -disable -clear > /dev/null
     rm -f $DIR/pid
     cmd notification post -t "AURVY benchmark" aurvy "Finished. Plug in and run: show" > /dev/null 2>&1
@@ -86,7 +88,7 @@ finish() {
 pause() { p=0; while [ $p -lt "$1" ]; do sleep 1; p=$((p + 1)); done; }
 
 # S: window, chip/GPU/battery temperature, big cores now/limit, GPU now/minimum/limit
-# step/who limits it, battery current/voltage/status
+# step/who limits it, battery current/voltage/status, GPU load/blocked/idle
 sample() {
     rd "$ZS"; soc=${V:-0}; rd "$ZG"; gt=${V:-0}; rd "$ZB"; bt=${V:-0}
     # A thermal module can fake those files, so our kernel's own readings come first.
@@ -102,10 +104,11 @@ sample() {
         # SEGMENT is this chip's own permanent top speed, not a limit on it.
         [ "$name" != SEGMENT ] && [ "$ce" = 1 ] && [ "$c" -gt $lim ] && { lim=$c; who=$name; }
     done < $GPUFREQ/limit_table; } 2>/dev/null
+    rd $GED/gpu_utilization; gu=$V
     rd $BATT/current_now; ua=${V:-0}; rd $BATT/voltage_now; uv=${V:-0}; rd $BATT/status
-    echo "S $w $soc $gt $bt $cur $max ${gf:-0} $fl $lim $who $ua $uv ${V:-?}"
-    # The test adds load, so end it before anything gets damaged.
-    [ "$bt" -ge 48000 ] || [ "$soc" -ge 95000 ] && HOT=1
+    echo "S $w $soc $gt $bt $cur $max ${gf:-0} $fl $lim $who $ua $uv ${V:-?} $gu"
+    # Testing a feature adds load, so end that before anything gets damaged.
+    [ -n "$NODE" ] && { [ "$bt" -ge 48000 ] || [ "$soc" -ge 95000 ]; } && HOT=1
 }
 
 # W: window, round, state, start, end. C: heat controls in use. F: frames per layer.
@@ -127,6 +130,17 @@ frames() {
         }'
 }
 
+# What the game may be waiting for: memory, storage, a free core or the GPU.
+why() {
+    echo "@ $w $last"
+    set --
+    for p in $(cat /dev/cpuset/top-app/cgroup.procs); do
+        set -- "$@" /proc/$p/task/[0-9]*/stat /proc/$p/task/[0-9]*/schedstat
+    done
+    grep -s '' /proc/pressure/* /proc/vmstat /proc/meminfo /proc/stat \
+        $GPUFREQ/gpufreq_status /sys/class/devfreq/*/cur_freq "$@"
+}
+
 record() {
     knob "$1"; echo $$ > $DIR/pid
     for BIG in /sys/devices/system/cpu/cpufreq/policy*; do :; done
@@ -136,6 +150,7 @@ record() {
     dumpsys SurfaceFlinger --timestats -enable -clear > /dev/null
     OUT=$DIR/$(date +%Y%m%d-%H%M%S)-$K.txt
     rd "$BIG/cpuinfo_max_freq"; echo "H $K ${ON:--} ${V:-0} $2 $WHAT" > "$OUT"
+    dmesg -w > "$OUT.log" 2>/dev/null & KLOG=$!
     pause 20
     b=0 w=0 last=0 HOT='' wins=$(($2 * 60 / 8 / 5 - 1))
     while [ $b -lt 8 ] && [ -z "$HOT" ]; do
@@ -147,8 +162,11 @@ record() {
         n=0
         while [ $n -lt $wins ] && [ -z "$HOT" ]; do
             w=$((w + 1)); n=$((n + 1)); s=0
+            # Counts the real clock ticks of every core. The speed files only show the request.
+            simpleperf stat -a --per-core -e cpu-cycles --csv --duration 4 >> "$OUT.why" 2>&1 &
             while [ $s -lt 5 ]; do sleep 1; sample; s=$((s + 1)); done
             frames
+            why >> "$OUT.why" 2>/dev/null
         done
         b=$((b + 1))
     done >> "$OUT"
