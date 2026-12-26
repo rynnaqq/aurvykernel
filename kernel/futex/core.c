@@ -3864,8 +3864,7 @@ SYSCALL_DEFINE6(futex, u32 __user *, uaddr, int, op, u32, val,
  * Backport of Linux 5.16 vectorized futex_waitv() syscall for Wine/Proton/
  * Winlator/Box64 fsync workloads. Preserves struct futex_q and Android GKI KMI.
  */
-#define FUTEX2_SIZE_MASK	0x03U
-#define FUTEX2_VALID_MASK	(FUTEX_32 | FUTEX_PRIVATE_FLAG)
+#define FUTEXV_WAITER_MASK	(FUTEX_32 | FUTEX_PRIVATE_FLAG)
 
 struct futex_vector {
 	struct futex_q q;
@@ -3885,106 +3884,143 @@ static int futex_unqueue_multiple(struct futex_vector *v, int count)
 }
 
 static int futex_wait_multiple_setup(struct futex_vector *vs, int count,
-				     int *woken, bool retry)
+				     int *woken)
 {
 	struct futex_hash_bucket *hb;
-	int i, ret;
+	bool retry = false;
+	int ret, i;
 	u32 uval;
 
-again:
+	/*
+	 * Enqueuing multiple futexes is tricky, because we need to enqueue
+	 * each futex on the list before dealing with the next one to avoid
+	 * deadlocking on the hash bucket. But, before enqueuing, we need to
+	 * make sure that current->state is TASK_INTERRUPTIBLE, so we don't
+	 * lose any wake events, which cannot be done before the get_futex_key
+	 * of the next key, because it calls get_user_pages, which can sleep.
+	 * Thus, we fetch the list of futexes keys in two steps, by first
+	 * pinning all the memory keys in the futex key, and only then we read
+	 * each key and queue the corresponding futex.
+	 *
+	 * Private futexes don't need to recalculate hash in retry, so skip
+	 * get_futex_key() when retrying.
+	 */
+retry:
 	for (i = 0; i < count; i++) {
-		u32 __user *uaddr = u64_to_user_ptr(vs[i].w.uaddr);
+		if ((vs[i].w.flags & FUTEX_PRIVATE_FLAG) && retry)
+			continue;
+
+		ret = get_futex_key(u64_to_user_ptr(vs[i].w.uaddr),
+				    !(vs[i].w.flags & FUTEX_PRIVATE_FLAG),
+				    &vs[i].q.key, FUTEX_READ);
+
+		if (unlikely(ret))
+			return ret;
+	}
+
+	set_current_state(TASK_INTERRUPTIBLE);
+
+	for (i = 0; i < count; i++) {
+		u32 __user *uaddr = (u32 __user *)(unsigned long)vs[i].w.uaddr;
+		struct futex_q *q = &vs[i].q;
 		u32 val = (u32)vs[i].w.val;
-		unsigned int flags = (vs[i].w.flags & FUTEX_PRIVATE_FLAG) ?
-				     0 : FLAGS_SHARED;
 
-		if (retry) {
-			ret = get_futex_key(uaddr, flags & FLAGS_SHARED,
-					    &vs[i].q.key, FUTEX_READ);
-			if (unlikely(ret)) {
-				*woken = futex_unqueue_multiple(vs, i);
-				return (*woken >= 0) ? 0 : ret;
-			}
-		}
-
-		hb = queue_lock(&vs[i].q);
+		hb = queue_lock(q);
 		ret = get_futex_value_locked(&uval, uaddr);
 
-		if (!ret) {
-			if (uval == val) {
-				queue_me(&vs[i].q, hb);
-				continue;
-			}
-			queue_unlock(hb);
-			ret = -EAGAIN;
-		} else {
-			queue_unlock(hb);
-			*woken = futex_unqueue_multiple(vs, i);
-			if (*woken >= 0)
-				return 0;
-
-			ret = get_user(uval, uaddr);
-			if (ret)
-				return ret;
-
-			retry = true;
-			goto again;
+		if (!ret && uval == val) {
+			/*
+			 * The bucket lock can't be held while dealing with the
+			 * next futex. Queue each futex at this moment so hb can
+			 * be unlocked.
+			 */
+			queue_me(q, hb);
+			continue;
 		}
 
+		queue_unlock(hb);
+		__set_current_state(TASK_RUNNING);
+
+		/*
+		 * Even if something went wrong, if we find out that a futex
+		 * was woken, we don't return error and return this index to
+		 * userspace
+		 */
 		*woken = futex_unqueue_multiple(vs, i);
-		return (*woken >= 0) ? 0 : ret;
+		if (*woken >= 0)
+			return 1;
+
+		if (ret) {
+			/*
+			 * If we need to handle a page fault, we need to do so
+			 * without any lock and any enqueued futex (otherwise
+			 * we could lose some wakeup). So we do it here, after
+			 * undoing all the work done so far. In success, we
+			 * retry all the work.
+			 */
+			if (get_user(uval, uaddr))
+				return -EFAULT;
+
+			retry = true;
+			goto retry;
+		}
+
+		if (uval != val)
+			return -EWOULDBLOCK;
 	}
 
 	return 0;
 }
 
+static void futex_sleep_multiple(struct futex_vector *vs, unsigned int count,
+				 struct hrtimer_sleeper *to)
+{
+	if (to && !to->task)
+		return;
+
+	for (; count; count--, vs++) {
+		if (!READ_ONCE(vs->q.lock_ptr))
+			return;
+	}
+
+	trace_android_vh_futex_sleep_start(current);
+	freezable_schedule();
+}
+
 static int futex_wait_multiple(struct futex_vector *vs, unsigned int count,
 			       struct hrtimer_sleeper *to)
 {
-	bool retry = false;
-	int ret, hint;
-	unsigned int i;
+	int ret, hint = 0;
+
+	if (to)
+		hrtimer_sleeper_start_expires(to, HRTIMER_MODE_ABS);
 
 	while (1) {
-		hint = -1;
-		ret = futex_wait_multiple_setup(vs, count, &hint, retry);
-		if (ret)
-			return ret;
-
-		if (hint >= 0)
-			return hint;
-
-		set_current_state(TASK_INTERRUPTIBLE);
-
-		if (to)
-			hrtimer_sleeper_start_expires(to, HRTIMER_MODE_ABS);
-
-		for (i = 0; i < count; i++) {
-			if (plist_node_empty(&vs[i].q.list)) {
-				__set_current_state(TASK_RUNNING);
-				goto woken;
+		ret = futex_wait_multiple_setup(vs, count, &hint);
+		if (ret) {
+			if (ret > 0) {
+				/* A futex was woken during setup */
+				ret = hint;
 			}
+			return ret;
 		}
 
-		if (!to || to->task) {
-			trace_android_vh_futex_sleep_start(current);
-			freezable_schedule();
-		}
+		futex_sleep_multiple(vs, count, to);
+
 		__set_current_state(TASK_RUNNING);
 
-woken:
 		ret = futex_unqueue_multiple(vs, count);
 		if (ret >= 0)
 			return ret;
 
 		if (to && !to->task)
 			return -ETIMEDOUT;
-
-		if (signal_pending(current))
+		else if (signal_pending(current))
 			return -ERESTARTSYS;
-
-		/* Spurious wakeup: re-acquire keys and retry */
-		retry = true;
+		/*
+		 * The final case is a spurious wakeup, for
+		 * which just retry.
+		 */
 	}
 }
 
@@ -3994,36 +4030,21 @@ static int futex_parse_waitv(struct futex_vector *futexv,
 {
 	struct futex_waitv aux;
 	unsigned int i;
-	int ret;
 
 	for (i = 0; i < nr_futexes; i++) {
-		unsigned long uaddr;
-		bool fshared;
-
 		if (copy_from_user(&aux, &uwaitv[i], sizeof(aux)))
 			return -EFAULT;
 
-		if (aux.__reserved || (aux.flags & ~FUTEX2_VALID_MASK))
+		if ((aux.flags & ~FUTEXV_WAITER_MASK) || aux.__reserved)
 			return -EINVAL;
 
-		if ((aux.flags & FUTEX2_SIZE_MASK) != FUTEX_32)
+		if (!(aux.flags & FUTEX_32))
 			return -EINVAL;
 
-		uaddr = (unsigned long)aux.uaddr;
-		if ((u64)uaddr != aux.uaddr)
-			return -EINVAL;
-#ifdef CONFIG_COMPAT
-		if (in_compat_syscall() && aux.uaddr > U32_MAX)
-			return -EINVAL;
-#endif
-		futexv[i].w = aux;
+		futexv[i].w.flags = aux.flags;
+		futexv[i].w.val = aux.val;
+		futexv[i].w.uaddr = aux.uaddr;
 		futexv[i].q = futex_q_init;
-		fshared = !(aux.flags & FUTEX_PRIVATE_FLAG);
-
-		ret = get_futex_key(u64_to_user_ptr(aux.uaddr), fshared,
-				    &futexv[i].q.key, FUTEX_READ);
-		if (unlikely(ret))
-			return ret;
 	}
 
 	return 0;
@@ -4046,11 +4067,12 @@ SYSCALL_DEFINE5(futex_waitv, struct futex_waitv __user *, waiters,
 		return -EINVAL;
 
 	if (timeout) {
-		int tflags = 0;
+		int flag_clkid = 0;
 
 		if (clockid == CLOCK_REALTIME)
-			tflags = FLAGS_CLOCKRT;
-		else if (clockid != CLOCK_MONOTONIC)
+			flag_clkid = FLAGS_CLOCKRT;
+
+		if (clockid != CLOCK_REALTIME && clockid != CLOCK_MONOTONIC)
 			return -EINVAL;
 
 		if (get_timespec64(&ts, timeout))
@@ -4063,8 +4085,7 @@ SYSCALL_DEFINE5(futex_waitv, struct futex_waitv __user *, waiters,
 		if (clockid == CLOCK_MONOTONIC)
 			kt = timens_ktime_to_host(CLOCK_MONOTONIC, kt);
 
-		to = futex_setup_timer(&kt, &to_timer, tflags,
-				       current->timer_slack_ns);
+		to = futex_setup_timer(&kt, &to_timer, flag_clkid, 0);
 	}
 
 	futexv = kcalloc(nr_futexes, sizeof(*futexv), GFP_KERNEL);
