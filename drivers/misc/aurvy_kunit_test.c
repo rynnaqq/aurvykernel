@@ -97,11 +97,17 @@ static void aurvy_wakelock_protection_test(struct kunit *test)
 	KUNIT_EXPECT_TRUE(test, aurvy_wl_is_protected("PowerManagerService.WakeLocks"));
 	KUNIT_EXPECT_TRUE(test, aurvy_wl_is_protected("mtk_charger_wakelock"));
 	KUNIT_EXPECT_TRUE(test, aurvy_wl_is_protected("ccci_md1"));
+	KUNIT_EXPECT_TRUE(test, aurvy_wl_is_protected("ccmni_md1"));
 	KUNIT_EXPECT_TRUE(test, aurvy_wl_is_protected("usb_otg_wake"));
+	KUNIT_EXPECT_TRUE(test, aurvy_wl_is_protected("USB suspend lock"));
 	KUNIT_EXPECT_TRUE(test, aurvy_wl_is_protected("ufs_hba_wake"));
+	KUNIT_EXPECT_TRUE(test, aurvy_wl_is_protected("disp_crtc0_wakelock"));
+	KUNIT_EXPECT_TRUE(test, aurvy_wl_is_protected("cmdq_0_pm_lock"));
 
 	/* Non-critical noisy wakelocks may be listed by user */
 	KUNIT_EXPECT_FALSE(test, aurvy_wl_is_protected("wlan_rx_wake"));
+	KUNIT_EXPECT_FALSE(test, aurvy_wl_is_protected("WLAN timeout"));
+	KUNIT_EXPECT_FALSE(test, aurvy_wl_is_protected("tran_wakelock"));
 	KUNIT_EXPECT_FALSE(test, aurvy_wl_is_protected("NETLINK"));
 	KUNIT_EXPECT_FALSE(test, aurvy_wl_is_protected("qcom_rx_wakelock"));
 }

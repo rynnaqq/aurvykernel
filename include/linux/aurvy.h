@@ -170,19 +170,47 @@ static inline bool aurvy_charge_eval_state(bool enabled,
 					  max_temp_decideg, currently_limited);
 }
 
+static inline bool aurvy_strcasestr(const char *haystack, const char *needle)
+{
+	size_t i;
+
+	if (!haystack || !needle || !needle[0])
+		return false;
+
+	for (; *haystack; haystack++) {
+		for (i = 0; needle[i]; i++) {
+			unsigned char h = (unsigned char)haystack[i];
+			unsigned char n = (unsigned char)needle[i];
+
+			if (!h)
+				return false;
+			if (h >= 'A' && h <= 'Z')
+				h = (unsigned char)(h + ('a' - 'A'));
+			if (n >= 'A' && n <= 'Z')
+				n = (unsigned char)(n + ('a' - 'A'));
+			if (h != n)
+				break;
+		}
+		if (!needle[i])
+			return true;
+	}
+
+	return false;
+}
+
 /**
  * aurvy_wl_is_protected - Protect essential system wakeup sources from blocking.
  * @name: Wakeup source name.
  *
  * Returns true if blocking @name could break alarms, incoming calls, modem,
- * power button, storage flush, or charging safety.
+ * display pipeline, power button, storage flush, or charging safety.
  */
 static inline bool aurvy_wl_is_protected(const char *name)
 {
-	static const char *const protected_prefixes[] = {
+	static const char *const protected_tokens[] = {
 		"alarm",
-		"PowerManagerService",
-		"KeyEvents",
+		"powermanagerservice",
+		"keyevents",
 		"power-key",
 		"power_key",
 		"autosleep",
@@ -193,11 +221,14 @@ static inline bool aurvy_wl_is_protected(const char *name)
 		"charger",
 		"usb",
 		"ccci",
+		"ccmni",
 		"modem",
 		"ril",
 		"rtc",
 		"ufs",
 		"mmc",
+		"disp_",
+		"cmdq",
 		NULL,
 	};
 	int i;
@@ -205,8 +236,8 @@ static inline bool aurvy_wl_is_protected(const char *name)
 	if (!name || !name[0])
 		return true;
 
-	for (i = 0; protected_prefixes[i]; i++) {
-		if (strstr(name, protected_prefixes[i]))
+	for (i = 0; protected_tokens[i]; i++) {
+		if (aurvy_strcasestr(name, protected_tokens[i]))
 			return true;
 	}
 

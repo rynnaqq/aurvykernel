@@ -109,9 +109,15 @@ static void test_wakelock_protection(void)
 	assert(aurvy_wl_is_protected("PowerManagerService.WakeLocks"));
 	assert(aurvy_wl_is_protected("mtk_charger_wakelock"));
 	assert(aurvy_wl_is_protected("ccci_md1"));
+	assert(aurvy_wl_is_protected("ccmni_md1"));
 	assert(aurvy_wl_is_protected("usb_otg_wake"));
+	assert(aurvy_wl_is_protected("USB suspend lock"));
 	assert(aurvy_wl_is_protected("ufs_hba_wake"));
+	assert(aurvy_wl_is_protected("disp_crtc0_wakelock"));
+	assert(aurvy_wl_is_protected("cmdq_0_pm_lock"));
 	assert(!aurvy_wl_is_protected("wlan_rx_wake"));
+	assert(!aurvy_wl_is_protected("WLAN timeout"));
+	assert(!aurvy_wl_is_protected("tran_wakelock"));
 	assert(!aurvy_wl_is_protected("NETLINK"));
 	assert(!aurvy_wl_is_protected("qcom_rx_wakelock"));
 	printf("ok 4 - aurvy_wakelock_protection_test\n");

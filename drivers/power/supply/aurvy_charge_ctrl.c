@@ -17,12 +17,15 @@
  */
 
 #include <linux/aurvy.h>
+#include <linux/device.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
+#include <linux/kernfs.h>
 #include <linux/kobject.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/notifier.h>
+#include <linux/platform_device.h>
 #include <linux/power_supply.h>
 #include <linux/string.h>
 #include <linux/sysfs.h>
@@ -30,6 +33,7 @@
 
 enum aurvy_charge_method {
 	AURVY_CHG_UNSUPPORTED = 0,
+	AURVY_CHG_PLATFORM_BYPASS,
 	AURVY_CHG_THRESHOLD,
 	AURVY_CHG_CONTROL_LIMIT,
 	AURVY_CHG_INPUT_CURRENT,
@@ -87,6 +91,7 @@ static bool state_limited;
 static unsigned long enforce_count;
 static enum aurvy_charge_method active_method = AURVY_CHG_UNSUPPORTED;
 static char control_supply_name[32] = "none";
+static char platform_attr_name[32] = "none";
 static int saved_input_curr_ua = -1;
 static int cached_capacity = -1;
 static int cached_temp_decideg;
@@ -110,9 +115,17 @@ static const char *const charger_supply_candidates[] = {
 	NULL,
 };
 
+static const char *const platform_charger_attrs[] = {
+	"bypass_charger",
+	"tran_aichg_disable_charger",
+	NULL,
+};
+
 static const char *aurvy_method_str(enum aurvy_charge_method m)
 {
 	switch (m) {
+	case AURVY_CHG_PLATFORM_BYPASS:
+		return platform_attr_name;
 	case AURVY_CHG_THRESHOLD:
 		return "charge_control_threshold";
 	case AURVY_CHG_CONTROL_LIMIT:
@@ -122,6 +135,75 @@ static const char *aurvy_method_str(enum aurvy_charge_method m)
 	default:
 		return "unsupported";
 	}
+}
+
+static bool aurvy_probe_platform_bypass(char *attr_out, size_t attr_sz)
+{
+	struct device *dev;
+	int i;
+
+	dev = bus_find_device_by_name(&platform_bus_type, NULL, "charger");
+	if (!dev)
+		return false;
+
+	if (!dev->kobj.sd || !dev->kobj.ktype || !dev->kobj.ktype->sysfs_ops ||
+	    !dev->kobj.ktype->sysfs_ops->store) {
+		put_device(dev);
+		return false;
+	}
+
+	for (i = 0; platform_charger_attrs[i]; i++) {
+		struct kernfs_node *kn =
+			kernfs_find_and_get(dev->kobj.sd, platform_charger_attrs[i]);
+
+		if (!kn)
+			continue;
+		if (kernfs_type(kn) == KERNFS_FILE && (kn->mode & 0222) &&
+		    kn->priv) {
+			strscpy(attr_out, platform_charger_attrs[i], attr_sz);
+			kernfs_put(kn);
+			put_device(dev);
+			return true;
+		}
+		kernfs_put(kn);
+	}
+
+	put_device(dev);
+	return false;
+}
+
+static int aurvy_write_platform_bypass(const char *attr_name, bool enable_limit)
+{
+	struct device *dev;
+	struct kernfs_node *kn;
+	const struct sysfs_ops *ops;
+	const char *val = enable_limit ? "1\n" : "0\n";
+	ssize_t ret = -ENODEV;
+
+	if (!attr_name || !attr_name[0] || !strcmp(attr_name, "none"))
+		return -ENODEV;
+
+	dev = bus_find_device_by_name(&platform_bus_type, NULL, "charger");
+	if (!dev)
+		return -ENODEV;
+
+	if (!dev->kobj.sd || !dev->kobj.ktype || !dev->kobj.ktype->sysfs_ops ||
+	    !dev->kobj.ktype->sysfs_ops->store) {
+		put_device(dev);
+		return -ENODEV;
+	}
+
+	ops = dev->kobj.ktype->sysfs_ops;
+	kn = kernfs_find_and_get(dev->kobj.sd, attr_name);
+	if (kn) {
+		if (kernfs_type(kn) == KERNFS_FILE && (kn->mode & 0222) &&
+		    kn->priv)
+			ret = ops->store(&dev->kobj, kn->priv, val, 2);
+		kernfs_put(kn);
+	}
+
+	put_device(dev);
+	return ret < 0 ? (int)ret : 0;
 }
 
 static const char *aurvy_status_str(int status)
@@ -192,7 +274,18 @@ static void aurvy_apply_limit_locked(struct power_supply *ctrl_psy,
 	union power_supply_propval val;
 	int ret;
 
-	if (!ctrl_psy || method == AURVY_CHG_UNSUPPORTED)
+	if (method == AURVY_CHG_UNSUPPORTED)
+		return;
+
+	if (method == AURVY_CHG_PLATFORM_BYPASS) {
+		ret = aurvy_write_platform_bypass(platform_attr_name, want_limit);
+		if (ret)
+			pr_warn("aurvy_charge_ctrl: platform:%s write(%d) failed: %d\n",
+				platform_attr_name, want_limit, ret);
+		return;
+	}
+
+	if (!ctrl_psy)
 		return;
 
 	switch (method) {
@@ -280,14 +373,24 @@ static void aurvy_charge_eval_work_fn(struct work_struct *work)
 		power_supply_put(bat_psy);
 	}
 
-	ctrl_psy = aurvy_probe_control_psy(&method);
-	active_method = method;
-	if (ctrl_psy && ctrl_psy->desc && ctrl_psy->desc->name)
-		strscpy(control_supply_name, ctrl_psy->desc->name,
+	ctrl_psy = NULL;
+	if (aurvy_probe_platform_bypass(platform_attr_name,
+					sizeof(platform_attr_name))) {
+		method = AURVY_CHG_PLATFORM_BYPASS;
+		active_method = method;
+		strscpy(control_supply_name, "platform:charger",
 			sizeof(control_supply_name));
-	else
-		strscpy(control_supply_name, "none",
-			sizeof(control_supply_name));
+	} else {
+		strscpy(platform_attr_name, "none", sizeof(platform_attr_name));
+		ctrl_psy = aurvy_probe_control_psy(&method);
+		active_method = method;
+		if (ctrl_psy && ctrl_psy->desc && ctrl_psy->desc->name)
+			strscpy(control_supply_name, ctrl_psy->desc->name,
+				sizeof(control_supply_name));
+		else
+			strscpy(control_supply_name, "none",
+				sizeof(control_supply_name));
+	}
 
 	if (cached_capacity >= 0) {
 		want_limit = aurvy_charge_eval_state_v2(READ_ONCE(enabled),

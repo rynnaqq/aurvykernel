@@ -1,6 +1,6 @@
 id=aurvy_control
 name=AURVY Kernel Control
-version=v1.0
-versionCode=100
+version=v1.0.1
+versionCode=101
 author=AurvyKernel
 description=Hardware telemetry and tuning WebUI for AurvyKernel (Bypass Charging, Touch Boost v2, DAMON_RECLAIM, Wakelock Safe Blocker, BBRv3, ADIOS).

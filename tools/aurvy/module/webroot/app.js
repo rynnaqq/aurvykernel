@@ -685,7 +685,7 @@ r /sys/kernel/aurvy_wakelock/top
   }
 
   function sanitizeVal(v) {
-    return String(v).replace(/[^a-zA-Z0-9_.;:-]/g, "");
+    return String(v).replace(/[^a-zA-Z0-9 _.;:-]/g, "");
   }
 
   async function persistConfigAndApply(writes, configUpdates, successMsg) {
