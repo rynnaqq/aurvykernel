@@ -171,6 +171,19 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
           df -h
 
+      - name: Add 16G swapfile for FullLTO link headroom
+        if: (inputs.lto || (startsWith(github.ref, 'refs/tags/v') && 'full' || 'thin')) == 'full'
+        run: |
+          SWAP_FILE="/swapfile_aurvy"
+          if [[ -d /mnt ]] && [[ "$(df -BG --output=avail /mnt | tail -n 1 | tr -dc '0-9')" -ge 20 ]]; then
+            SWAP_FILE="/mnt/swapfile_aurvy"
+          fi
+          sudo fallocate -l 16G "$SWAP_FILE"
+          sudo chmod 600 "$SWAP_FILE"
+          sudo mkswap "$SWAP_FILE"
+          sudo swapon "$SWAP_FILE"
+          free -h
+
       - name: Checkout kernel source
         uses: actions/checkout@v4
         with:
@@ -331,7 +344,7 @@ jobs:
           {
             echo "## AurvyKernelGoBrrrr (Android 12 GKI 5.10)"
             echo ""
-            echo "KMI-verified Android 12 GKI 2.0 (\`arm64\`, **0 KMI CRC mismatches**) performance & stability kernel compiled with **FullLTO + -O3 + Cortex-A76/A55 scheduling tune**:"
+            echo "Android 12 GKI 2.0 (\`arm64\`) kernel passing the strict X6882 stock-module KMI gate (\`383\` modules, \`2,317\` required vmlinux CRCs, \`3,592\` vendor exports, full GKI ABI XML — **0 missing / 0 CRC mismatches**) compiled with **FullLTO + -O3 + Cortex-A76/A55 scheduling tune**:"
             echo ""
             echo "- **Scheduler & Input:** BORE 5.1.0, EAS + TEO CPUIdle, Thermal-Aware Touch Response Engine v2, Linux 5.16 \`futex_waitv()\` backport (Winlator/Box64/Wine \`fsync\`)"
             echo "- **Power & Charging:** Gaming Bypass Charging + Charge Limit v2 (\`mtk-master-charger\` hardware verified), KMI-safe \`RCU_LAZY\`, Workqueue Power Efficient, Wakelock Auditor & Safe Blocker"
