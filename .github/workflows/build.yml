@@ -258,10 +258,6 @@ jobs:
 
           ./build.sh "${ARGS[@]}"
 
-          if [[ "${INPUT_VARIANT}" == "bakasu" ]]; then
-            bash tools/aurvy/package_module.sh dist/AurvyControl-KSU-Module.zip
-          fi
-
           VARIANT_LABEL="Vanilla"
           [[ "${INPUT_VARIANT}" == "bakasu" ]] && VARIANT_LABEL="BakaSU"
 
@@ -305,8 +301,6 @@ jobs:
           path: |
             dist/AurvyKernel-*.zip
             dist/AurvyKernel-*.zip.sha256
-            dist/AurvyControl-KSU-Module.zip
-            dist/AurvyControl-KSU-Module.zip.sha256
             dist/BUILD_INFO-*.txt
             dist/defconfig-*
           retention-days: 30
@@ -347,7 +341,7 @@ jobs:
             echo "Android 12 GKI 2.0 (\`arm64\`) kernel passing the strict X6882 stock-module KMI gate (\`383\` modules, \`2,317\` required vmlinux CRCs, \`3,592\` vendor exports, full GKI ABI XML — **0 missing / 0 CRC mismatches**) compiled with **FullLTO + -O3 + Cortex-A76/A55 scheduling tune**:"
             echo ""
             echo "- **Scheduler & Input:** BORE 5.1.0, EAS + TEO CPUIdle, Thermal-Aware Touch Response Engine v2, Linux 5.16 \`futex_waitv()\` backport (Winlator/Box64/Wine \`fsync\`)"
-            echo "- **Power & Charging:** Gaming Bypass Charging + Charge Limit v2 (\`mtk-master-charger\` hardware verified), KMI-safe \`RCU_LAZY\`, Workqueue Power Efficient, Wakelock Auditor & Safe Blocker"
+            echo "- **Power & Charging:** Gaming Bypass Charging + Charge Limit v2 (\`platform:charger/bypass_charger\` 6 mA hardware bypass verified), KMI-safe \`RCU_LAZY\`, Workqueue Power Efficient, Wakelock Auditor & Safe Blocker"
             echo "- **Memory, Storage & Network:** ZRAM (\`lz4\`/\`zstd\`, \`page_cluster=0\`), mobile-tuned \`DAMON_RECLAIM\`, ADIOS + CoDel \`BLK_WBT\`, TCP BBRv3 + FQ, ARM64 CE/NEON crypto, KMI-safe container support (\`MACVLAN\`, \`SQUASHFS\`, \`TMPFS_POSIX_ACL\`)"
             echo ""
             echo "### Downloads"
@@ -355,7 +349,6 @@ jobs:
             echo "|---|---|---|"
             echo "| **Vanilla Kernel** | \`AurvyKernel-*-Vanilla-*.zip\` | Clean GKI 2.0 kernel (no built-in root): patch with Magisk, BakaSU LKM, KernelSU / KSU-Next / SukiSU LKM, or APatch |"
             echo "| **BakaSU + SUSFS v2.4.0** | \`AurvyKernel-*-BakaSU-*.zip\` | Built-in BakaSU root + SUSFS v2.4.0 hiding (mount/path/kstat/maps/kallsyms): flash directly, no \`boot.img\` patching needed |"
-            echo "| **AURVY Control WebUI** | \`AurvyControl-KSU-Module.zip\` | Native BakaSU / KernelSU WebUI module for Gaming Bypass, Touch Boost, DAMON, TCP/I/O, Wakelock Blocker & boot persistence |"
             echo ""
             for info in release-assets/BUILD_INFO-*.txt; do
               [[ -f "$info" ]] || continue
@@ -378,7 +371,5 @@ jobs:
           files: |
             release-assets/AurvyKernel-*.zip
             release-assets/AurvyKernel-*.zip.sha256
-            release-assets/AurvyControl-KSU-Module.zip
-            release-assets/AurvyControl-KSU-Module.zip.sha256
             release-assets/BUILD_INFO-*.txt
             release-assets/defconfig-*
