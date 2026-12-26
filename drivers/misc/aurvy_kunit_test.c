@@ -10,6 +10,8 @@
 
 #include <kunit/test.h>
 #include <linux/aurvy.h>
+#include <linux/jiffies.h>
+#include <linux/rcupdate.h>
 #include <linux/string.h>
 #include <linux/utsname.h>
 
@@ -88,6 +90,8 @@ static void aurvy_charge_current_needs_write_test(struct kunit *test)
 	KUNIT_EXPECT_FALSE(test, aurvy_charge_current_needs_write(500000, 800000, 800000));
 	/* The user raising an active cap takes effect */
 	KUNIT_EXPECT_TRUE(test, aurvy_charge_current_needs_write(800000, 1200000, 800000));
+	/* ... but not while thermal throttling holds the limit below our cap */
+	KUNIT_EXPECT_FALSE(test, aurvy_charge_current_needs_write(500000, 1200000, 800000));
 }
 
 static void aurvy_lazy_rcu_cb(struct rcu_head *head)

@@ -198,8 +198,9 @@ static inline int aurvy_clamp_charge_current_ua(int requested_ua, int hw_max_ua)
  * @target_ua: Clamped cap to enforce (<=0 means no cap).
  * @applied_ua: Cap last written by AURVY (0 if none).
  *
- * A limit already below the cap is vendor thermal throttling, so it is only
- * overwritten when the user changes the cap.
+ * A limit below the last cap we wrote is vendor thermal throttling and is never
+ * raised, not even when the user raises the cap; the new cap applies once the
+ * throttling ends.
  */
 static inline bool aurvy_charge_current_needs_write(int cur_ua, int target_ua,
 						    int applied_ua)
@@ -207,7 +208,8 @@ static inline bool aurvy_charge_current_needs_write(int cur_ua, int target_ua,
 	if (target_ua <= 0)
 		return false;
 
-	return cur_ua > target_ua || (applied_ua > 0 && applied_ua != target_ua);
+	return cur_ua > target_ua ||
+	       (applied_ua > 0 && applied_ua != target_ua && cur_ua >= applied_ua);
 }
 
 /**

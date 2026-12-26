@@ -161,6 +161,8 @@ static void test_charge_current_needs_write(void)
 	assert(!aurvy_charge_current_needs_write(500000, 800000, 800000));
 	/* The user raising an active cap takes effect */
 	assert(aurvy_charge_current_needs_write(800000, 1200000, 800000));
+	/* ... but not while thermal throttling holds the limit below our cap */
+	assert(!aurvy_charge_current_needs_write(500000, 1200000, 800000));
 	printf("ok 7 - aurvy_charge_current_needs_write_test\n");
 }
 

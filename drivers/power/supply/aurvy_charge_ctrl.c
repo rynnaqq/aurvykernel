@@ -494,10 +494,10 @@ static void aurvy_charge_eval_work_fn(struct work_struct *work)
 				if (saved_input_curr_ua < 0)
 					saved_input_curr_ua = val.intval;
 				val.intval = 0;
-				power_supply_set_property(ctrl_psy,
-					POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
-					&val);
-				enforce_count++;
+				if (!power_supply_set_property(ctrl_psy,
+						POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
+						&val))
+					enforce_count++;
 			}
 		}
 		apply_failed = ret != 0;
