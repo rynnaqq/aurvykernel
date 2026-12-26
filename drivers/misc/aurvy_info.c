@@ -278,6 +278,25 @@ static ssize_t sleep_report_show(struct kobject *kobj,
 	return n;
 }
 
+#ifdef CONFIG_SCHED_CASS
+static ssize_t cass_stats_show(struct kobject *kobj,
+			       struct kobj_attribute *attr, char *buf)
+{
+	struct aurvy_cass_stats s;
+
+	aurvy_cass_read_stats(&s);
+	return sysfs_emit(buf,
+			  "enabled=%u\n"
+			  "cass_selected=%lu\n"
+			  "rvh_fair_override=%lu\n"
+			  "rvh_feec_override=%lu\n"
+			  "fallback_eas=%lu\n",
+			  READ_ONCE(sysctl_sched_cass),
+			  s.selected, s.rvh_fair, s.rvh_feec, s.fallback);
+}
+static struct kobj_attribute aurvy_attr_cass_stats = __ATTR_RO(cass_stats);
+#endif
+
 static struct kobj_attribute aurvy_attr_name = __ATTR_RO(name);
 static struct kobj_attribute aurvy_attr_release = __ATTR_RO(release);
 static struct kobj_attribute aurvy_attr_variant = __ATTR_RO(variant);
@@ -294,6 +313,9 @@ static struct attribute *aurvy_attrs[] = {
 	&aurvy_attr_kmi.attr,
 	&aurvy_attr_features.attr,
 	&aurvy_attr_sleep_report.attr,
+#ifdef CONFIG_SCHED_CASS
+	&aurvy_attr_cass_stats.attr,
+#endif
 	NULL,
 };
 

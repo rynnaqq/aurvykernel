@@ -1285,6 +1285,21 @@ config CHECKPOINT_RESTORE
 
 	  If unsure, say N here.
 
+config SCHED_CASS
+	bool "Capacity-aware wakeup placement (CASS)"
+	depends on SMP
+	default n
+	help
+	  Places waking tasks on the CPU that would be least busy relative to
+	  its own capacity, preferring CPUs without real-time tasks that the
+	  task fits on. Android vendor placement hooks still decide first;
+	  this only covers the wakeups they leave open.
+
+	  Can be switched off at runtime with /proc/sys/kernel/sched_cass.
+	  /sys/kernel/aurvy/cass_stats shows who placed each wakeup.
+
+	  If unsure, say N here.
+
 config SCHED_BORE
 	bool "Burst-Oriented Response Enhancer"
 	default n

@@ -146,6 +146,70 @@ static inline unsigned int aurvy_calc_devfreq_boost_khz(unsigned long min_hz,
 }
 
 /**
+ * struct aurvy_cass_cand - One CPU considered for a waking task.
+ * @load: Sixteenths of the CPU's current capacity in use with the task on it.
+ * @exit_lat: Idle exit latency in us, UINT_MAX when the CPU is busy.
+ * @cap_orig: CPU capacity without thermal, RT or IRQ pressure.
+ * @has_rt: Real-time tasks are runnable there.
+ * @fits: The task fits, given the CPU's capacity and the task's uclamp.
+ * @is_prev: The task last ran there.
+ */
+struct aurvy_cass_cand {
+	unsigned int load;
+	unsigned int exit_lat;
+	unsigned int cap_orig;
+	bool has_rt;
+	bool fits;
+	bool is_prev;
+};
+
+/**
+ * aurvy_cass_cpu_better - Is @a a strictly better CPU than @b for this task?
+ * @a: Candidate CPU.
+ * @b: Best CPU so far.
+ * @prefer_big: The task is boosted or woken synchronously.
+ */
+static inline bool aurvy_cass_cpu_better(const struct aurvy_cass_cand *a,
+					 const struct aurvy_cass_cand *b,
+					 bool prefer_big)
+{
+	if (a->has_rt != b->has_rt)
+		return !a->has_rt;
+	if (a->fits != b->fits)
+		return a->fits;
+	if (a->load != b->load)
+		return a->load < b->load;
+	if (a->exit_lat != b->exit_lat)
+		return a->exit_lat < b->exit_lat;
+	/* A small task that landed on a big CPU must not stay there for its cache. */
+	if (!prefer_big && a->cap_orig != b->cap_orig)
+		return a->cap_orig < b->cap_orig;
+	if (a->is_prev != b->is_prev)
+		return a->is_prev;
+
+	return a->cap_orig > b->cap_orig;
+}
+
+#ifdef __KERNEL__
+/**
+ * struct aurvy_cass_stats - Who placed each fair-class wakeup.
+ * @selected: CASS.
+ * @rvh_fair: The android_rvh_select_task_rq_fair vendor hook.
+ * @rvh_feec: The android_rvh_find_energy_efficient_cpu vendor hook.
+ * @fallback: The stock scheduler (CASS off or no allowed CPU).
+ */
+struct aurvy_cass_stats {
+	unsigned long selected;
+	unsigned long rvh_fair;
+	unsigned long rvh_feec;
+	unsigned long fallback;
+};
+
+extern unsigned int sysctl_sched_cass;
+void aurvy_cass_read_stats(struct aurvy_cass_stats *sum);
+#endif
+
+/**
  * aurvy_charge_eval_state_v2 - Evaluate charging limit, bypass & thermal guard.
  * @enabled: Whether user enabled charging limit control.
  * @bypass: Gaming bypass / battery-idle mode (pause charging while plugged in).
