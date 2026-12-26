@@ -94,6 +94,102 @@ static void aurvy_charge_current_needs_write_test(struct kunit *test)
 	KUNIT_EXPECT_FALSE(test, aurvy_charge_current_needs_write(500000, 1200000, 800000));
 }
 
+static void aurvy_touch_wants_big_cluster_test(struct kunit *test)
+{
+	/* Single light tap stays on the little cluster */
+	KUNIT_EXPECT_FALSE(test, aurvy_touch_wants_big_cluster(0, 0, 1, 0, 48, 250));
+	KUNIT_EXPECT_FALSE(test, aurvy_touch_wants_big_cluster(3, 2, 1, 900, 48, 250));
+	/* Swipe: both axes count, threshold is inclusive */
+	KUNIT_EXPECT_TRUE(test, aurvy_touch_wants_big_cluster(30, 18, 1, 900, 48, 250));
+	KUNIT_EXPECT_FALSE(test, aurvy_touch_wants_big_cluster(30, 17, 1, 900, 48, 250));
+	/* Multi-touch */
+	KUNIT_EXPECT_TRUE(test, aurvy_touch_wants_big_cluster(0, 0, 2, 900, 48, 250));
+	/* Rapid taps; 0 means there was no previous tap */
+	KUNIT_EXPECT_TRUE(test, aurvy_touch_wants_big_cluster(0, 0, 1, 1, 48, 250));
+	KUNIT_EXPECT_TRUE(test, aurvy_touch_wants_big_cluster(0, 0, 1, 250, 48, 250));
+	KUNIT_EXPECT_FALSE(test, aurvy_touch_wants_big_cluster(0, 0, 1, 251, 48, 250));
+	/* Fallback: no finger and no motion */
+	KUNIT_EXPECT_FALSE(test, aurvy_touch_wants_big_cluster(0, 0, 0, 0, 48, 250));
+}
+
+static void aurvy_devfreq_boost_khz_test(struct kunit *test)
+{
+	/* 390-1100 MHz at 50% -> 745 MHz, in kHz */
+	KUNIT_EXPECT_EQ(test, aurvy_calc_devfreq_boost_khz(390000000UL, 1100000000UL, 50), 745000U);
+	/* Clamped to 85% */
+	KUNIT_EXPECT_EQ(test, aurvy_calc_devfreq_boost_khz(390000000UL, 1100000000UL, 85), 993500U);
+	KUNIT_EXPECT_EQ(test, aurvy_calc_devfreq_boost_khz(390000000UL, 1100000000UL, 100), 993500U);
+	/* DRAM rates above 4 GHz do not overflow */
+	KUNIT_EXPECT_EQ(test, aurvy_calc_devfreq_boost_khz(800000000UL, 4266000000UL, 40), 2186400U);
+	/* Nothing to boost */
+	KUNIT_EXPECT_EQ(test, aurvy_calc_devfreq_boost_khz(390000000UL, 1100000000UL, 0), 0U);
+	KUNIT_EXPECT_EQ(test, aurvy_calc_devfreq_boost_khz(1100000000UL, 1100000000UL, 50), 0U);
+	KUNIT_EXPECT_EQ(test, aurvy_calc_devfreq_boost_khz(1100000000UL, 390000000UL, 50), 0U);
+}
+
+static void aurvy_cass_cpu_better_test(struct kunit *test)
+{
+	const struct aurvy_cass_cand base = {
+		.load = 4, .exit_lat = 100, .cap_orig = 348, .fits = true,
+	};
+	struct aurvy_cass_cand a = base, b = base;
+
+	/* Identical candidates: keep the one already chosen */
+	KUNIT_EXPECT_FALSE(test, aurvy_cass_cpu_better(&a, &b, false));
+
+	/* RT avoidance outranks everything below it */
+	b.has_rt = true;
+	b.load = 0;
+	b.is_prev = true;
+	KUNIT_EXPECT_TRUE(test, aurvy_cass_cpu_better(&a, &b, false));
+	KUNIT_EXPECT_FALSE(test, aurvy_cass_cpu_better(&b, &a, false));
+
+	/* A CPU the task fits on beats a less loaded one it does not fit on */
+	a = b = base;
+	b.fits = false;
+	b.load = 0;
+	KUNIT_EXPECT_TRUE(test, aurvy_cass_cpu_better(&a, &b, false));
+
+	/* Lower load relative to capacity, even on a sleepier CPU */
+	a = b = base;
+	a.load = 3;
+	a.exit_lat = 900;
+	KUNIT_EXPECT_TRUE(test, aurvy_cass_cpu_better(&a, &b, false));
+	KUNIT_EXPECT_FALSE(test, aurvy_cass_cpu_better(&b, &a, false));
+
+	/* Shallowest idle state; a busy CPU (UINT_MAX) loses to any idle one */
+	a = b = base;
+	a.exit_lat = 1;
+	b.is_prev = true;
+	KUNIT_EXPECT_TRUE(test, aurvy_cass_cpu_better(&a, &b, false));
+	a.exit_lat = 900;
+	b.exit_lat = UINT_MAX;
+	KUNIT_EXPECT_TRUE(test, aurvy_cass_cpu_better(&a, &b, false));
+
+	/* prev_cpu: decides within a cluster, and for boosted or sync tasks */
+	a = b = base;
+	a.is_prev = true;
+	KUNIT_EXPECT_TRUE(test, aurvy_cass_cpu_better(&a, &b, false));
+	KUNIT_EXPECT_FALSE(test, aurvy_cass_cpu_better(&b, &a, false));
+	b.cap_orig = 1024;
+	KUNIT_EXPECT_TRUE(test, aurvy_cass_cpu_better(&a, &b, true));
+	KUNIT_EXPECT_FALSE(test, aurvy_cass_cpu_better(&b, &a, true));
+
+	/* ... but a tiny task does not stay on a big CPU for its cache */
+	a = b = base;
+	b.is_prev = true;
+	b.cap_orig = 1024;
+	KUNIT_EXPECT_TRUE(test, aurvy_cass_cpu_better(&a, &b, false));
+	KUNIT_EXPECT_FALSE(test, aurvy_cass_cpu_better(&b, &a, false));
+
+	/* Last resort: boosted or sync -> big cluster, tiny -> little cluster */
+	a = b = base;
+	a.cap_orig = 1024;
+	KUNIT_EXPECT_TRUE(test, aurvy_cass_cpu_better(&a, &b, true));
+	KUNIT_EXPECT_FALSE(test, aurvy_cass_cpu_better(&a, &b, false));
+	KUNIT_EXPECT_TRUE(test, aurvy_cass_cpu_better(&b, &a, false));
+}
+
 static void aurvy_lazy_rcu_cb(struct rcu_head *head)
 {
 }
@@ -206,6 +302,9 @@ static struct kunit_case aurvy_test_cases[] = {
 	KUNIT_CASE(aurvy_cool_charge_clamp_test),
 	KUNIT_CASE(aurvy_charge_current_needs_write_test),
 	KUNIT_CASE(aurvy_rcu_barrier_lazy_test),
+	KUNIT_CASE(aurvy_touch_wants_big_cluster_test),
+	KUNIT_CASE(aurvy_devfreq_boost_khz_test),
+	KUNIT_CASE(aurvy_cass_cpu_better_test),
 	KUNIT_CASE(aurvy_sleep_drain_rate_test),
 	KUNIT_CASE(aurvy_wakelock_protection_test),
 	KUNIT_CASE(aurvy_identity_invariants_test),

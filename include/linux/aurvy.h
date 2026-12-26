@@ -100,6 +100,116 @@ static inline unsigned int aurvy_calc_thermal_boost_pct(unsigned int base_pct,
 }
 
 /**
+ * aurvy_touch_wants_big_cluster - Does this touch justify boosting big cores?
+ * @abs_dx: Distance moved on X since touch-down.
+ * @abs_dy: Distance moved on Y since touch-down.
+ * @active_fingers: Fingers on the screen.
+ * @since_prev_ms: Gap between the last two touch-downs (0 if there is none).
+ * @move_thresh_px: Swipe/scroll threshold.
+ * @rapid_ms: Rapid-tap threshold.
+ *
+ * Multi-touch, a swipe or rapid taps want the big cluster. A single light tap
+ * is served by the little cluster alone.
+ */
+static inline bool aurvy_touch_wants_big_cluster(int abs_dx, int abs_dy,
+						 unsigned int active_fingers,
+						 u64 since_prev_ms,
+						 unsigned int move_thresh_px,
+						 unsigned int rapid_ms)
+{
+	return active_fingers >= 2 ||
+	       (u64)abs_dx + abs_dy >= move_thresh_px ||
+	       (since_prev_ms > 0 && since_prev_ms <= rapid_ms);
+}
+
+/**
+ * aurvy_calc_devfreq_boost_khz - Compute a devfreq boost floor for PM QoS.
+ * @min_hz: Lowest device frequency (Hz).
+ * @max_hz: Highest device frequency (Hz).
+ * @pct: Requested percentage of the frequency span (clamped to 0..85%).
+ *
+ * Returns kHz, the unit devfreq expects in DEV_PM_QOS_MIN_FREQUENCY, or 0 (no
+ * floor) when there is nothing to boost.
+ */
+static inline unsigned int aurvy_calc_devfreq_boost_khz(unsigned long min_hz,
+							unsigned long max_hz,
+							unsigned int pct)
+{
+	if (max_hz <= min_hz || pct == 0)
+		return 0;
+
+	if (pct > AURVY_TOUCH_BOOST_MAX_PCT)
+		pct = AURVY_TOUCH_BOOST_MAX_PCT;
+
+	return (unsigned int)div_u64(min_hz + div_u64((u64)(max_hz - min_hz) * pct, 100),
+				     1000);
+}
+
+/**
+ * struct aurvy_cass_cand - One CPU considered for a waking task.
+ * @load: Sixteenths of the CPU's current capacity in use with the task on it.
+ * @exit_lat: Idle exit latency in us, UINT_MAX when the CPU is busy.
+ * @cap_orig: CPU capacity without thermal, RT or IRQ pressure.
+ * @has_rt: Real-time tasks are runnable there.
+ * @fits: The task fits, given the CPU's capacity and the task's uclamp.
+ * @is_prev: The task last ran there.
+ */
+struct aurvy_cass_cand {
+	unsigned int load;
+	unsigned int exit_lat;
+	unsigned int cap_orig;
+	bool has_rt;
+	bool fits;
+	bool is_prev;
+};
+
+/**
+ * aurvy_cass_cpu_better - Is @a a strictly better CPU than @b for this task?
+ * @a: Candidate CPU.
+ * @b: Best CPU so far.
+ * @prefer_big: The task is boosted or woken synchronously.
+ */
+static inline bool aurvy_cass_cpu_better(const struct aurvy_cass_cand *a,
+					 const struct aurvy_cass_cand *b,
+					 bool prefer_big)
+{
+	if (a->has_rt != b->has_rt)
+		return !a->has_rt;
+	if (a->fits != b->fits)
+		return a->fits;
+	if (a->load != b->load)
+		return a->load < b->load;
+	if (a->exit_lat != b->exit_lat)
+		return a->exit_lat < b->exit_lat;
+	/* A small task that landed on a big CPU must not stay there for its cache. */
+	if (!prefer_big && a->cap_orig != b->cap_orig)
+		return a->cap_orig < b->cap_orig;
+	if (a->is_prev != b->is_prev)
+		return a->is_prev;
+
+	return a->cap_orig > b->cap_orig;
+}
+
+#ifdef __KERNEL__
+/**
+ * struct aurvy_cass_stats - Who placed each fair-class wakeup.
+ * @selected: CASS.
+ * @rvh_fair: The android_rvh_select_task_rq_fair vendor hook.
+ * @rvh_feec: The android_rvh_find_energy_efficient_cpu vendor hook.
+ * @fallback: The stock scheduler (CASS off or no allowed CPU).
+ */
+struct aurvy_cass_stats {
+	unsigned long selected;
+	unsigned long rvh_fair;
+	unsigned long rvh_feec;
+	unsigned long fallback;
+};
+
+extern unsigned int sysctl_sched_cass;
+void aurvy_cass_read_stats(struct aurvy_cass_stats *sum);
+#endif
+
+/**
  * aurvy_charge_eval_state_v2 - Evaluate charging limit, bypass & thermal guard.
  * @enabled: Whether user enabled charging limit control.
  * @bypass: Gaming bypass / battery-idle mode (pause charging while plugged in).

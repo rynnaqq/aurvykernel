@@ -147,6 +147,10 @@ static int __maybe_unused sixty_four     = 64;
 static int __maybe_unused maxval_12_bits = 4095;
 #endif /* CONFIG_SCHED_BORE */
 
+#ifdef CONFIG_SCHED_CASS
+extern unsigned int sysctl_sched_cass;
+#endif
+
 /*
  * This is needed for proc_doulongvec_minmax of sysctl_hung_task_timeout_secs
  * and hung_task_check_interval_secs
@@ -1820,6 +1824,17 @@ static struct ctl_table kern_table[] = {
 		.proc_handler	= proc_douintvec,
 	},
 #endif /* CONFIG_SCHED_BORE */
+#ifdef CONFIG_SCHED_CASS
+	{
+		.procname	= "sched_cass",
+		.data		= &sysctl_sched_cass,
+		.maxlen		= sizeof(unsigned int),
+		.mode		= 0644,
+		.proc_handler	= proc_dointvec_minmax,
+		.extra1		= SYSCTL_ZERO,
+		.extra2		= SYSCTL_ONE,
+	},
+#endif
 	{
 		.procname	= "sched_child_runs_first",
 		.data		= &sysctl_sched_child_runs_first,

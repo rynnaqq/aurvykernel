@@ -6911,6 +6911,16 @@ compute_energy(struct task_struct *p, int dst_cpu, struct perf_domain *pd)
 	return energy;
 }
 
+#ifdef CONFIG_SCHED_CASS
+#include "cass.c"
+#else
+#define cass_count(event)	do { } while (0)
+static inline int cass_select_cpu(struct task_struct *p, int prev_cpu, int sync)
+{
+	return -1;
+}
+#endif
+
 /*
  * find_energy_efficient_cpu(): Find most energy-efficient target CPU for the
  * waking task. find_energy_efficient_cpu() looks for the CPU with maximum
@@ -6969,6 +6979,15 @@ static int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu, int sy
 
 	sync_entity_load_avg(&p->se);
 	trace_android_rvh_find_energy_efficient_cpu(p, prev_cpu, sync, &new_cpu);
+	if (new_cpu >= 0 && new_cpu != INT_MAX) {
+		cass_count(rvh_feec);
+		return new_cpu;
+	}
+
+	/* No vendor hook, or it declined to choose (-1). */
+	cpu = cass_select_cpu(p, prev_cpu, sync);
+	if (cpu >= 0)
+		return cpu;
 	if (new_cpu != INT_MAX)
 		return new_cpu;
 
@@ -7153,14 +7172,23 @@ select_task_rq_fair(struct task_struct *p, int prev_cpu, int sd_flag, int wake_f
 		sync_entity_load_avg(&p->se);
 	trace_android_rvh_select_task_rq_fair(p, prev_cpu, sd_flag,
 			wake_flags, &target_cpu);
-	if (target_cpu >= 0)
+	if (target_cpu >= 0) {
+		if (sd_flag & SD_BALANCE_WAKE)
+			cass_count(rvh_fair);
 		return target_cpu;
+	}
 
 	if (sd_flag & SD_BALANCE_WAKE) {
 		record_wakee(p);
 
 		if (sched_energy_enabled()) {
 			new_cpu = find_energy_efficient_cpu(p, prev_cpu, sync);
+			if (new_cpu >= 0)
+				return new_cpu;
+			new_cpu = prev_cpu;
+		} else if (IS_ENABLED(CONFIG_SCHED_CASS)) {
+			sync_entity_load_avg(&p->se);
+			new_cpu = cass_select_cpu(p, prev_cpu, sync);
 			if (new_cpu >= 0)
 				return new_cpu;
 			new_cpu = prev_cpu;

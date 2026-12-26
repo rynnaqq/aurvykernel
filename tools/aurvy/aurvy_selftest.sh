@@ -23,8 +23,8 @@ FEATS=$(cat /sys/kernel/aurvy/features 2>/dev/null || echo "")
 echo "  Release : $REL ($VAR / $PROF)"
 echo "  Features: $FEATS"
 case "$FEATS" in
-    *"bore=1"*"pelt_ms=16"*"next_buddy=1"*"rcu_lazy=1"*"bbr3=1"*"touch_boost=1"*"charge_ctrl=1"*"wl_blocker=1"*"sleep_report=1"*"damon_tune=1"*"futex_waitv=1"*"o3=1"*"cortex_tune=1"*"btrfs=1"*)
-        ok "All core & v1.1 AURVY feature flags active"
+    *"bore=1"*"pelt_ms=16"*"next_buddy=1"*"rcu_lazy=1"*"bbr3=1"*"touch_boost=1"*"charge_ctrl=1"*"wl_blocker=1"*"sleep_report=1"*"damon_tune=1"*"futex_waitv=1"*"o3=1"*"cortex_tune=1"*"btrfs=1"*"devfreq_boost=1"*"cass=1"*"thermal_stats=1"*)
+        ok "All core, v1.1 & v1.2 AURVY feature flags active"
         ;;
     *)
         fail "One or more expected AURVY feature flags missing"
@@ -52,7 +52,7 @@ else
 fi
 
 echo ""
-echo "--- 3. Scheduler, CPUIdle & Thermal-Aware Touch Boost v2 ---"
+echo "--- 3. Scheduler, CPUIdle & Gesture-Aware Touch Boost v3 ---"
 BORE=$(cat /proc/sys/kernel/sched_bore 2>/dev/null)
 IDLE=$(cat /sys/devices/system/cpu/cpuidle/current_governor 2>/dev/null)
 WQPE=$(cat /sys/module/workqueue/parameters/power_efficient 2>/dev/null)
@@ -60,11 +60,47 @@ APOL=$(cat /sys/module/aurvy_touch_boost/parameters/active_policies 2>/dev/null)
 TZ=$(cat /sys/module/aurvy_touch_boost/parameters/thermal_zone 2>/dev/null)
 BCNT=$(cat /sys/module/aurvy_touch_boost/parameters/boost_count 2>/dev/null)
 TCNT=$(cat /sys/module/aurvy_touch_boost/parameters/thermal_throttled_count 2>/dev/null)
+SMART=$(cat /sys/module/aurvy_touch_boost/parameters/smart_big_cluster 2>/dev/null)
+LCNT=$(cat /sys/module/aurvy_touch_boost/parameters/little_only_boost_count 2>/dev/null)
+GCNT=$(cat /sys/module/aurvy_touch_boost/parameters/big_boost_count 2>/dev/null)
 echo "  sched_bore=$BORE | cpuidle=$IDLE | wq_pe=$WQPE | touch_policies=$APOL | tz=$TZ | boosts=$BCNT | thermal_scaled=$TCNT"
 [ "$BORE" = "1" ] && ok "BORE 5.1.0 active" || fail "BORE inactive ($BORE)"
 [ "$IDLE" = "teo" ] && ok "TEO CPUIdle active" || warn "CPUIdle is $IDLE (expected teo)"
 [ "$WQPE" = "Y" ] && ok "Power-efficient workqueues active" || warn "wq power_efficient=$WQPE"
-[ "${APOL:-0}" -ge 2 ] 2>/dev/null && ok "Touch Boost v2 attached to $APOL CPU clusters (tz=$TZ)" || warn "Touch Boost active_policies=${APOL:-0} (touch screen once if 0)"
+[ "${APOL:-0}" -ge 2 ] 2>/dev/null && ok "Touch Boost v3 attached to $APOL CPU clusters (tz=$TZ)" || warn "Touch Boost active_policies=${APOL:-0} (touch screen once if 0)"
+
+[ "$SMART" = "Y" ] && ok "Smart big-cluster boost on (little-only=$LCNT, with big=$GCNT)" || warn "smart_big_cluster=${SMART:-missing} (little-only=$LCNT, with big=$GCNT)"
+
+echo ""
+echo "--- 3b. CASS Wakeup Placement ---"
+cass() { awk -F= -v k="$1" '$1==k{print $2}' /sys/kernel/aurvy/cass_stats 2>/dev/null; }
+CASS_ON=$(cat /proc/sys/kernel/sched_cass 2>/dev/null)
+C0=$(cass cass_selected); T0=$(cass rvh_fair_override); E0=$(cass rvh_feec_override); F0=$(cass fallback_eas)
+sleep 3
+C=$(($(cass cass_selected) - ${C0:-0})); T=$(($(cass rvh_fair_override) - ${T0:-0})); E=$(($(cass rvh_feec_override) - ${E0:-0})); F=$(($(cass fallback_eas) - ${F0:-0}))
+echo "  sched_cass=$CASS_ON | wakeups in 3 s: CASS=$C MediaTek EAS hook=$E task_turbo hook=$T stock=$F"
+if [ "$CASS_ON" != "1" ]; then
+    warn "sched_cass=${CASS_ON:-missing}"
+elif [ "$C" -gt 0 ]; then
+    ok "CASS placed $C of $((C + T + E + F)) wakeups"
+else
+    warn "MediaTek's hooks placed every wakeup; CASS only steps in when they decline, mostly under heavy load"
+fi
+
+echo ""
+echo "--- 3c. Devfreq Tuning & Touch Boost ---"
+UP=$(cat /sys/module/governor_simpleondemand/parameters/upthreshold 2>/dev/null)
+DN=$(cat /sys/module/governor_simpleondemand/parameters/downdifferential 2>/dev/null)
+AGPU=$(cat /sys/module/aurvy_devfreq_boost/parameters/attached_gpu 2>/dev/null)
+ADDR=$(cat /sys/module/aurvy_devfreq_boost/parameters/attached_ddr 2>/dev/null)
+DCNT=$(cat /sys/module/aurvy_devfreq_boost/parameters/boost_count 2>/dev/null)
+[ "$UP" = "75" ] && [ "$DN" = "15" ] && ok "simple_ondemand thresholds 75/15" || warn "simple_ondemand thresholds ${UP:-missing}/${DN:-missing}"
+if [ "${AGPU:-0}" -ge 1 ] 2>/dev/null; then
+    ok "GPU touch boost attached (boosts=$DCNT)"
+else
+    warn "GPU touch boost not attached (expected on the stock X6882: MediaTek's GED driver sets the GPU speed)"
+fi
+[ "${ADDR:-0}" -ge 1 ] 2>/dev/null && ok "DRAM bus available for boost_ddr=1 (off by default)" || warn "No DRAM devfreq device attached"
 
 echo ""
 echo "--- 4. Native Hardware Gaming Bypass (aurvy_charge_ctrl) ---"
@@ -122,6 +158,21 @@ if [ "$CURR_SUP" = "1" ]; then
 else
     warn "Cool-charge current cap unsupported (expected on the stock X6882 charger, which ignores it)"
 fi
+
+echo ""
+echo "--- 4b. Peak Thermal & PMIC Monitor ---"
+tstat() { awk -F= -v k="$1" '$1==k{print $2}' /sys/kernel/aurvy/thermal_stats 2>/dev/null; }
+S0=$(tstat samples); sleep 5; S1=$(tstat samples)
+for z in soc_max gpu1 pmic6366_pmu battery; do
+    echo "  $z: now=$(tstat ${z}_mc) mC, peak=$(tstat ${z}_peak_mc) mC"
+done
+echo "  seconds at soc>=70C: $(tstat soc_ge_70c_sec), soc>=80C: $(tstat soc_ge_80c_sec), battery>=43C: $(tstat bat_ge_43c_sec), battery>=45C: $(tstat bat_ge_45c_sec)"
+[ "${S1:-0}" -gt "${S0:-0}" ] 2>/dev/null && ok "Thermal monitor sampling ($S0 -> $S1)" || fail "Thermal monitor not sampling (${S0:-missing} -> ${S1:-missing})"
+MISS=""
+for z in soc_max gpu1 pmic6366_pmu battery; do
+    [ "$(tstat ${z}_mc)" = "missing" ] && MISS="$MISS $z"
+done
+[ -z "$MISS" ] && ok "All four thermal zones found" || warn "Thermal zones not found on this ROM:$MISS"
 
 echo ""
 echo "--- 5. Wakelock Auditor & Case-Insensitive Safety Allowlist ---"

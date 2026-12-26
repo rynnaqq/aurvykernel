@@ -177,9 +177,95 @@ static void test_sleep_drain_rate(void)
 	printf("ok 6 - aurvy_sleep_drain_rate_test\n");
 }
 
+static void test_touch_wants_big_cluster(void)
+{
+	/* Single light tap stays on the little cluster */
+	assert(!aurvy_touch_wants_big_cluster(0, 0, 1, 0, 48, 250));
+	assert(!aurvy_touch_wants_big_cluster(3, 2, 1, 900, 48, 250));
+	/* Swipe: both axes count, threshold is inclusive */
+	assert(aurvy_touch_wants_big_cluster(30, 18, 1, 900, 48, 250));
+	assert(!aurvy_touch_wants_big_cluster(30, 17, 1, 900, 48, 250));
+	/* Multi-touch */
+	assert(aurvy_touch_wants_big_cluster(0, 0, 2, 900, 48, 250));
+	/* Rapid taps; 0 means there was no previous tap */
+	assert(aurvy_touch_wants_big_cluster(0, 0, 1, 1, 48, 250));
+	assert(aurvy_touch_wants_big_cluster(0, 0, 1, 250, 48, 250));
+	assert(!aurvy_touch_wants_big_cluster(0, 0, 1, 251, 48, 250));
+	/* Fallback: no finger and no motion */
+	assert(!aurvy_touch_wants_big_cluster(0, 0, 0, 0, 48, 250));
+	printf("ok 8 - aurvy_touch_wants_big_cluster_test\n");
+}
+
+static void test_devfreq_boost_khz(void)
+{
+	/* 390-1100 MHz at 50% -> 745 MHz, in kHz */
+	assert(aurvy_calc_devfreq_boost_khz(390000000UL, 1100000000UL, 50) == 745000U);
+	/* Clamped to 85% */
+	assert(aurvy_calc_devfreq_boost_khz(390000000UL, 1100000000UL, 85) == 993500U);
+	assert(aurvy_calc_devfreq_boost_khz(390000000UL, 1100000000UL, 100) == 993500U);
+	/* DRAM rates above 4 GHz do not overflow */
+	assert(aurvy_calc_devfreq_boost_khz(800000000UL, 4266000000UL, 40) == 2186400U);
+	/* Nothing to boost */
+	assert(aurvy_calc_devfreq_boost_khz(390000000UL, 1100000000UL, 0) == 0U);
+	assert(aurvy_calc_devfreq_boost_khz(1100000000UL, 1100000000UL, 50) == 0U);
+	assert(aurvy_calc_devfreq_boost_khz(1100000000UL, 390000000UL, 50) == 0U);
+	printf("ok 9 - aurvy_devfreq_boost_khz_test\n");
+}
+
+static void test_cass_cpu_better(void)
+{
+	const struct aurvy_cass_cand base = {
+		.load = 4, .exit_lat = 100, .cap_orig = 348, .fits = true,
+	};
+	struct aurvy_cass_cand a = base, b = base;
+
+	/* Identical candidates: keep the one already chosen */
+	assert(!aurvy_cass_cpu_better(&a, &b, false));
+
+	/* RT avoidance outranks everything below it */
+	b.has_rt = true; b.load = 0; b.is_prev = true;
+	assert(aurvy_cass_cpu_better(&a, &b, false));
+	assert(!aurvy_cass_cpu_better(&b, &a, false));
+
+	/* A CPU the task fits on beats a less loaded one it does not fit on */
+	a = b = base; b.fits = false; b.load = 0;
+	assert(aurvy_cass_cpu_better(&a, &b, false));
+
+	/* Lower load relative to capacity, even on a sleepier CPU */
+	a = b = base; a.load = 3; a.exit_lat = 900;
+	assert(aurvy_cass_cpu_better(&a, &b, false));
+	assert(!aurvy_cass_cpu_better(&b, &a, false));
+
+	/* Shallowest idle state; a busy CPU (UINT_MAX) loses to any idle one */
+	a = b = base; a.exit_lat = 1; b.is_prev = true;
+	assert(aurvy_cass_cpu_better(&a, &b, false));
+	b.exit_lat = 0xffffffffU; a.exit_lat = 900;
+	assert(aurvy_cass_cpu_better(&a, &b, false));
+
+	/* prev_cpu: decides within a cluster, and for boosted or sync tasks */
+	a = b = base; a.is_prev = true;
+	assert(aurvy_cass_cpu_better(&a, &b, false));
+	assert(!aurvy_cass_cpu_better(&b, &a, false));
+	b.cap_orig = 1024;
+	assert(aurvy_cass_cpu_better(&a, &b, true));
+	assert(!aurvy_cass_cpu_better(&b, &a, true));
+
+	/* ... but a tiny task does not stay on a big CPU for its cache */
+	a = b = base; b.is_prev = true; b.cap_orig = 1024;
+	assert(aurvy_cass_cpu_better(&a, &b, false));
+	assert(!aurvy_cass_cpu_better(&b, &a, false));
+
+	/* Last resort: boosted or sync -> big cluster, tiny -> little cluster */
+	a = b = base; a.cap_orig = 1024;
+	assert(aurvy_cass_cpu_better(&a, &b, true));
+	assert(!aurvy_cass_cpu_better(&a, &b, false));
+	assert(aurvy_cass_cpu_better(&b, &a, false));
+	printf("ok 10 - aurvy_cass_cpu_better_test\n");
+}
+
 int main(void)
 {
-	printf("TAP version 14\n1..7\n");
+	printf("TAP version 14\n1..10\n");
 	test_touch_boost_math();
 	test_charge_hysteresis();
 	test_thermal_boost_taper();
@@ -187,6 +273,9 @@ int main(void)
 	test_cool_charge_clamp();
 	test_sleep_drain_rate();
 	test_charge_current_needs_write();
+	test_touch_wants_big_cluster();
+	test_devfreq_boost_khz();
+	test_cass_cpu_better();
 	printf("PASS: all AURVY host logic unit tests succeeded.\n");
 	return 0;
 }

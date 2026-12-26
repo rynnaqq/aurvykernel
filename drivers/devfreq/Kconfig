@@ -41,6 +41,17 @@ config DEVFREQ_GOV_SIMPLE_ONDEMAND
 	  values that imply the usage rate. A device may provide tuned
 	  values to the governor with data field at devfreq_add_device().
 
+config AURVY_DEVFREQ_TUNING
+	bool "AURVY tuning for the Simple Ondemand governor"
+	depends on DEVFREQ_GOV_SIMPLE_ONDEMAND
+	default n
+	help
+	  Lowers the default upthreshold from 90 to 75 and raises
+	  downdifferential from 5 to 15, and makes both runtime tunable.
+	  Values supplied by the device driver still win unless
+	  override_driver_data is set. Only affects devices that report
+	  their load to devfreq; stock MediaTek GPUs do not.
+
 config DEVFREQ_GOV_PERFORMANCE
 	tristate "Performance"
 	help
@@ -73,6 +84,19 @@ config DEVFREQ_GOV_PASSIVE
 	  device. This governor does not change the frequency by itself
 	  through sysfs entries. The passive governor recommends that
 	  devfreq device uses the OPP table to get the frequency/voltage.
+
+config AURVY_DEVFREQ_BOOST
+	bool "AURVY touch boost for GPU and DRAM devfreq devices"
+	depends on INPUT=y
+	default n
+	help
+	  Raises the minimum frequency of GPU devfreq devices, and of the
+	  DRAM bus if boost_ddr is set, for a moment after a touch. Uses PM
+	  QoS requests, so thermal limits always win.
+
+	  GPUs whose speed is not set through devfreq are left alone. That
+	  includes stock MediaTek GPUs, where the vendor GED driver is in
+	  charge.
 
 comment "DEVFREQ Drivers"
 

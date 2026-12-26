@@ -920,6 +920,8 @@ struct devfreq *devfreq_add_device(struct device *dev,
 
 	mutex_unlock(&devfreq_list_lock);
 
+	aurvy_devfreq_boost_attach(devfreq);
+
 	return devfreq;
 
 err_init:
@@ -944,6 +946,8 @@ int devfreq_remove_device(struct devfreq *devfreq)
 {
 	if (!devfreq)
 		return -EINVAL;
+
+	aurvy_devfreq_boost_detach(devfreq);
 
 	if (devfreq->governor)
 		devfreq->governor->event_handler(devfreq,
