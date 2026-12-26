@@ -896,6 +896,15 @@ config PELT_UTIL_HALFLIFE_8
 
 endchoice
 
+config AURVY_SCHED_TUNING
+	bool "AURVY scheduler tuning defaults (NEXT_BUDDY)"
+	default n
+	help
+	  Enables KMI-safe AURVY CFS scheduler defaults tuned for mobile
+	  interactive responsiveness. Enables NEXT_BUDDY by default so
+	  recently woken producer-consumer threads (such as UI -> RenderThread)
+	  preferentially run while L1/L2 cache lines remain warm.
+
 endmenu # FAIR Scheduler tunables"
 
 #

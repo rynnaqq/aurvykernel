@@ -17,7 +17,11 @@ SCHED_FEAT(START_DEBIT, true)
  * wakeup-preemption), since its likely going to consume data we
  * touched, increases cache locality.
  */
+#ifdef CONFIG_AURVY_SCHED_TUNING
+SCHED_FEAT(NEXT_BUDDY, true)
+#else
 SCHED_FEAT(NEXT_BUDDY, false)
+#endif
 
 /*
  * Prefer to schedule the task that ran last (when we did

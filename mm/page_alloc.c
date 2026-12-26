@@ -371,6 +371,13 @@ int user_min_free_kbytes = -1;
  * fragmentation avoidance.
  */
 int watermark_boost_factor __read_mostly;
+#elif defined(CONFIG_AURVY_VM_TUNING)
+/*
+ * On Android mobile devices backed by ZRAM, watermark boosting on sporadic
+ * pageblock fragmentation events wakes kswapd prematurely and causes frame
+ * pacing micro-stutters. Default to 0 (runtime-tunable via sysctl).
+ */
+int watermark_boost_factor __read_mostly = 0;
 #else
 int watermark_boost_factor __read_mostly = 15000;
 #endif
