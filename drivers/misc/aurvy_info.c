@@ -292,6 +292,7 @@ static ssize_t features_show(struct kobject *kobj, struct kobj_attribute *attr,
 			  "wl_blocker=%d sleep_report=1 vm_tuning=%d "
 			  "damon_tune=%d net_tuning=%d futex_waitv=1 "
 			  "o3=%d cortex_tune=%d arm64_ce=%d btrfs=%d "
+			  "devfreq_boost=%d cass=%d thermal_stats=1 "
 			  "ksu=%d susfs=%d kunit=%d\n",
 			  IS_ENABLED(CONFIG_SCHED_BORE),
 			  pelt_ms,
@@ -310,6 +311,8 @@ static ssize_t features_show(struct kobject *kobj, struct kobj_attribute *attr,
 			  IS_ENABLED(CONFIG_AURVY_ARM64_CORTEX_TUNE),
 			  IS_ENABLED(CONFIG_CRYPTO_CHACHA20_NEON),
 			  IS_ENABLED(CONFIG_BTRFS_FS),
+			  IS_ENABLED(CONFIG_AURVY_DEVFREQ_BOOST),
+			  IS_ENABLED(CONFIG_SCHED_CASS),
 			  IS_ENABLED(CONFIG_KSU),
 			  IS_ENABLED(CONFIG_KSU_SUSFS),
 			  IS_ENABLED(CONFIG_KUNIT));

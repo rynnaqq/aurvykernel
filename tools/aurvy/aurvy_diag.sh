@@ -71,6 +71,7 @@ fi
 
 sep "3. CPU TOPOLOGY, EAS, BORE 5.1.0 & TOUCH RESPONSE ENGINE"
 echo "sched_bore            : $(read_val /proc/sys/kernel/sched_bore)"
+echo "sched_cass            : $(read_val /proc/sys/kernel/sched_cass)"
 echo "cpuidle governor      : $(read_val /sys/devices/system/cpu/cpuidle/current_governor)"
 echo "wq power_efficient    : $(read_val /sys/module/workqueue/parameters/power_efficient)"
 echo "--- CPU Capacities & Policies ---"
@@ -84,10 +85,16 @@ done
 if [ -d /sys/module/aurvy_touch_boost/parameters ]; then
     echo "--- AURVY Touch Response Engine ---"
     for p in enabled duration_ms min_freq_pct cooldown_ms boost_big_cluster \
-             thermal_aware thermal_zone last_temp_mc effective_little_pct \
+             smart_big_cluster big_move_px big_rapid_ms \
+             little_only_boost_count big_boost_count thermal_aware thermal_zone last_temp_mc effective_little_pct \
              effective_big_pct thermal_throttled_count active_policies boost_count; do
         printf "  %-24s: %s\n" "$p" "$(read_val /sys/module/aurvy_touch_boost/parameters/$p)"
     done
+fi
+
+if [ -r /sys/kernel/aurvy/cass_stats ]; then
+    echo "--- CASS Wakeup Placement (rvh_* = placed by MediaTek hooks) ---"
+    sed 's/^/  /' /sys/kernel/aurvy/cass_stats
 fi
 
 sep "4. GPU (ARM MALI / DEVFREQ)"
@@ -96,6 +103,19 @@ for d in /sys/class/devfreq/*; do
     [ -d "$d" ] || continue
     echo "  devfreq $(basename "$d"): gov=$(read_val "$d/governor") cur=$(read_val "$d/cur_freq") min=$(read_val "$d/min_freq") max=$(read_val "$d/max_freq")"
 done
+if [ -d /sys/module/governor_simpleondemand/parameters ]; then
+    P=/sys/module/governor_simpleondemand/parameters
+    echo "  simple_ondemand: upthreshold=$(read_val $P/upthreshold) downdifferential=$(read_val $P/downdifferential) override_driver_data=$(read_val $P/override_driver_data)"
+fi
+if [ -d /sys/module/aurvy_devfreq_boost/parameters ]; then
+    echo "--- AURVY Devfreq Touch Boost ---"
+    for p in enabled attached_gpu attached_ddr boost_ddr duration_ms cooldown_ms \
+             gpu_min_freq_pct ddr_min_freq_pct boost_count last_gpu_khz; do
+        printf "  %-24s: %s\n" "$p" "$(read_val /sys/module/aurvy_devfreq_boost/parameters/$p)"
+    done
+    [ "$(read_val /sys/module/aurvy_devfreq_boost/parameters/attached_gpu)" = "0" ] &&
+        echo "  note: GPU not attached; MediaTek's GED driver sets its speed, not devfreq"
+fi
 
 sep "5. THERMAL TELEMETRY (Accurate Hardware Sensors)"
 for z in /sys/class/thermal/thermal_zone*; do
@@ -108,6 +128,11 @@ for z in /sys/class/thermal/thermal_zone*; do
             ;;
     esac
 done
+
+if [ -r /sys/kernel/aurvy/thermal_stats ]; then
+    echo "--- AURVY Peak Thermal Monitor (since boot or last reset) ---"
+    sed 's/^/  /' /sys/kernel/aurvy/thermal_stats
+fi
 
 sep "6. CHARGING CONTROL & BATTERY TELEMETRY"
 if [ -r /sys/kernel/aurvy_charge/status ]; then
