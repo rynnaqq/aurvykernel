@@ -106,6 +106,7 @@ module_param(enforce_interval_ms, uint, 0644);
 MODULE_PARM_DESC(enforce_interval_ms, "Periodic limit re-check interval in ms while actively limiting");
 
 static bool state_limited;
+static bool apply_failed;
 static unsigned long enforce_count;
 static enum aurvy_charge_method active_method = AURVY_CHG_UNSUPPORTED;
 static char control_supply_name[32] = "none";
@@ -318,26 +319,18 @@ static struct power_supply *aurvy_probe_curr_psy(int *cur_val_out)
 	return NULL;
 }
 
-static void aurvy_apply_limit_locked(struct power_supply *ctrl_psy,
-				     enum aurvy_charge_method method,
-				     bool want_limit)
+static int aurvy_apply_limit_locked(struct power_supply *ctrl_psy,
+				    enum aurvy_charge_method method,
+				    bool want_limit)
 {
 	union power_supply_propval val;
-	int ret;
+	int orig_ua, ret;
 
-	if (method == AURVY_CHG_UNSUPPORTED)
-		return;
-
-	if (method == AURVY_CHG_PLATFORM_BYPASS) {
-		ret = aurvy_write_platform_bypass(platform_attr_name, want_limit);
-		if (ret)
-			pr_warn("aurvy_charge_ctrl: platform:%s write(%d) failed: %d\n",
-				platform_attr_name, want_limit, ret);
-		return;
-	}
+	if (method == AURVY_CHG_PLATFORM_BYPASS)
+		return aurvy_write_platform_bypass(platform_attr_name, want_limit);
 
 	if (!ctrl_psy)
-		return;
+		return -ENODEV;
 
 	switch (method) {
 	case AURVY_CHG_THRESHOLD:
@@ -345,8 +338,10 @@ static void aurvy_apply_limit_locked(struct power_supply *ctrl_psy,
 			? clamp(READ_ONCE(stop_pct), AURVY_CHARGE_STOP_MIN_PCT,
 				AURVY_CHARGE_STOP_MAX_PCT)
 			: 100;
-		power_supply_set_property(ctrl_psy,
+		ret = power_supply_set_property(ctrl_psy,
 			POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD, &val);
+		if (ret)
+			return ret;
 		if (power_supply_property_is_writeable(ctrl_psy,
 				POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD) > 0) {
 			val.intval = clamp(READ_ONCE(resume_pct), 10,
@@ -356,42 +351,50 @@ static void aurvy_apply_limit_locked(struct power_supply *ctrl_psy,
 			power_supply_set_property(ctrl_psy,
 				POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD, &val);
 		}
-		break;
+		return 0;
 
 	case AURVY_CHG_CONTROL_LIMIT:
 		if (want_limit) {
 			ret = power_supply_get_property(ctrl_psy,
 				POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT_MAX, &val);
 			if (ret || val.intval <= 0)
-				return;
+				return ret ?: -EINVAL;
 		} else {
 			val.intval = 0;
 		}
-		power_supply_set_property(ctrl_psy,
+		return power_supply_set_property(ctrl_psy,
 			POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT, &val);
-		break;
 
 	case AURVY_CHG_INPUT_CURRENT:
 		if (want_limit) {
-			if (saved_input_curr_ua < 0) {
+			orig_ua = saved_input_curr_ua;
+			if (orig_ua < 0) {
+				/* Never pause charging without a value to resume it with. */
 				ret = power_supply_get_property(ctrl_psy,
 					POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT, &val);
-				if (!ret && val.intval > 0)
-					saved_input_curr_ua = val.intval;
+				if (ret || val.intval <= 0)
+					return ret ?: -EINVAL;
+				orig_ua = val.intval;
 			}
 			val.intval = 0;
-			power_supply_set_property(ctrl_psy,
+			ret = power_supply_set_property(ctrl_psy,
 				POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT, &val);
-		} else if (saved_input_curr_ua > 0) {
+			if (!ret)
+				saved_input_curr_ua = orig_ua;
+			return ret;
+		}
+		if (saved_input_curr_ua > 0) {
 			val.intval = saved_input_curr_ua;
-			power_supply_set_property(ctrl_psy,
+			ret = power_supply_set_property(ctrl_psy,
 				POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT, &val);
+			if (ret)
+				return ret;
 			saved_input_curr_ua = -1;
 		}
-		break;
+		return 0;
 
 	default:
-		break;
+		return -EOPNOTSUPP;
 	}
 }
 
@@ -401,7 +404,8 @@ static void aurvy_charge_eval_work_fn(struct work_struct *work)
 	union power_supply_propval val;
 	enum aurvy_charge_method method;
 	int cur_chg_ua = 0;
-	bool want_limit;
+	bool want_limit, recheck;
+	int ret = 0;
 
 	mutex_lock(&charge_lock);
 
@@ -457,17 +461,23 @@ static void aurvy_charge_eval_work_fn(struct work_struct *work)
 
 		if (want_limit != state_limited) {
 			if (method != AURVY_CHG_UNSUPPORTED) {
-				aurvy_apply_limit_locked(ctrl_psy, method,
-							 want_limit);
-				state_limited = want_limit;
-				pr_info("aurvy_charge_ctrl: %s charging via %s (%s, bypass=%d, cap=%d%%, temp=%d.%dC)\n",
-					want_limit ? "limiting" : "resuming",
-					aurvy_method_str(method),
-					control_supply_name,
-					READ_ONCE(bypass),
-					cached_capacity,
-					cached_temp_decideg / 10,
-					abs(cached_temp_decideg % 10));
+				ret = aurvy_apply_limit_locked(ctrl_psy, method,
+							       want_limit);
+				if (!ret) {
+					state_limited = want_limit;
+					pr_info("aurvy_charge_ctrl: %s charging via %s (%s, bypass=%d, cap=%d%%, temp=%d.%dC)\n",
+						want_limit ? "limiting" : "resuming",
+						aurvy_method_str(method),
+						control_supply_name,
+						READ_ONCE(bypass),
+						cached_capacity,
+						cached_temp_decideg / 10,
+						abs(cached_temp_decideg % 10));
+				} else if (!apply_failed) {
+					pr_warn("aurvy_charge_ctrl: %s charging via %s failed: %d, will retry\n",
+						want_limit ? "limiting" : "resuming",
+						aurvy_method_str(method), ret);
+				}
 			} else if (want_limit) {
 				pr_info_once("aurvy_charge_ctrl: vendor power_supply exposes no writable standard charge control; telemetry-only mode\n");
 			}
@@ -490,13 +500,19 @@ static void aurvy_charge_eval_work_fn(struct work_struct *work)
 				enforce_count++;
 			}
 		}
+		apply_failed = ret != 0;
 
 		/*
 		 * Opt-in overnight cool/slow charge current cap. Strictly
 		 * clamped to [500 mA, hardware stock max] so it can never
 		 * force current above manufacturer safety limits.
+		 *
+		 * Unsupported on the stock Transsion charger (the one with the
+		 * platform bypass attribute): it accepts this write but drops
+		 * the value, so the cap would be reported without existing.
 		 */
-		curr_psy = aurvy_probe_curr_psy(&cur_chg_ua);
+		curr_psy = method == AURVY_CHG_PLATFORM_BYPASS ?
+			   NULL : aurvy_probe_curr_psy(&cur_chg_ua);
 		curr_cap_supported = (curr_psy != NULL);
 		if (curr_psy && curr_psy->desc && curr_psy->desc->name)
 			strscpy(curr_supply_name, curr_psy->desc->name,
@@ -548,7 +564,8 @@ static void aurvy_charge_eval_work_fn(struct work_struct *work)
 				target_ua = aurvy_clamp_charge_current_ua(req_ua,
 									  hw_cap);
 
-				if (target_ua > 0 && cur_chg_ua != target_ua) {
+				if (aurvy_charge_current_needs_write(cur_chg_ua, target_ua,
+								     applied_curr_ua)) {
 					val.intval = target_ua;
 					if (!power_supply_set_property(curr_psy,
 							POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX,
@@ -571,17 +588,23 @@ static void aurvy_charge_eval_work_fn(struct work_struct *work)
 				}
 			}
 			power_supply_put(curr_psy);
+		} else {
+			curr_cap_applied = false;
+			applied_curr_ua = 0;
+			saved_chg_curr_max_ua = -1;
 		}
 
 		/*
 		 * Schedule periodic re-enforcement only while actively
 		 * limiting on a plugged-in charger so unplugged deep sleep
-		 * incurs zero wakeups.
+		 * incurs zero wakeups. A failed resume is always retried: it
+		 * leaves charging off, which can itself read as discharging.
 		 */
-		if (((state_limited && method == AURVY_CHG_INPUT_CURRENT) ||
-		     curr_cap_applied) &&
-		    cached_status != POWER_SUPPLY_STATUS_DISCHARGING &&
-		    READ_ONCE(charge_wq_ready)) {
+		recheck = apply_failed || curr_cap_applied ||
+			  (state_limited && method == AURVY_CHG_INPUT_CURRENT);
+		if (cached_status == POWER_SUPPLY_STATUS_DISCHARGING)
+			recheck = apply_failed && !want_limit;
+		if (recheck && READ_ONCE(charge_wq_ready)) {
 			unsigned int iv = clamp(READ_ONCE(enforce_interval_ms),
 						1000U, 60000U);
 			mod_delayed_work(system_power_efficient_wq,

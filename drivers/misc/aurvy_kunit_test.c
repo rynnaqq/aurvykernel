@@ -66,7 +66,28 @@ static void aurvy_charge_hysteresis_test(struct kunit *test)
 	KUNIT_EXPECT_FALSE(test, aurvy_charge_eval_state_v2(false, true, 15, 12, 340, 100, 95, 450, true));
 	/* Unsafe bypass_min_pct below 10% is clamped up to 10% */
 	KUNIT_EXPECT_FALSE(test, aurvy_charge_eval_state_v2(false, true, 0, 10, 340, 100, 95, 450, true));
-	KUNIT_EXPECT_TRUE(test, aurvy_charge_eval_state_v2(false, true, 0, 11, 340, 100, 95, 450, false));
+	KUNIT_EXPECT_TRUE(test, aurvy_charge_eval_state_v2(false, true, 0, 11, 340, 100, 95, 450, true));
+	/* At the floor, charge a little past it before pausing again */
+	KUNIT_EXPECT_FALSE(test, aurvy_charge_eval_state_v2(false, true, 15, 17, 340, 100, 95, 450, false));
+	KUNIT_EXPECT_TRUE(test, aurvy_charge_eval_state_v2(false, true, 15, 18, 340, 100, 95, 450, false));
+	KUNIT_EXPECT_TRUE(test, aurvy_charge_eval_state_v2(false, true, 15, 16, 340, 100, 95, 450, true));
+	/* The user's thermal guard still applies at the bypass floor */
+	KUNIT_EXPECT_TRUE(test, aurvy_charge_eval_state_v2(true, true, 15, 15, 500, 80, 75, 450, false));
+}
+
+static void aurvy_charge_current_needs_write_test(struct kunit *test)
+{
+	/* No cap requested */
+	KUNIT_EXPECT_FALSE(test, aurvy_charge_current_needs_write(3000000, 0, 0));
+	/* First application, and a vendor driver raising it back above the cap */
+	KUNIT_EXPECT_TRUE(test, aurvy_charge_current_needs_write(3000000, 800000, 0));
+	KUNIT_EXPECT_TRUE(test, aurvy_charge_current_needs_write(3000000, 800000, 800000));
+	/* Already at the cap */
+	KUNIT_EXPECT_FALSE(test, aurvy_charge_current_needs_write(800000, 800000, 800000));
+	/* Vendor thermal throttling below the cap must never be raised */
+	KUNIT_EXPECT_FALSE(test, aurvy_charge_current_needs_write(500000, 800000, 800000));
+	/* The user raising an active cap takes effect */
+	KUNIT_EXPECT_TRUE(test, aurvy_charge_current_needs_write(800000, 1200000, 800000));
 }
 
 static void aurvy_cool_charge_clamp_test(struct kunit *test)
@@ -159,6 +180,7 @@ static struct kunit_case aurvy_test_cases[] = {
 	KUNIT_CASE(aurvy_thermal_boost_taper_test),
 	KUNIT_CASE(aurvy_charge_hysteresis_test),
 	KUNIT_CASE(aurvy_cool_charge_clamp_test),
+	KUNIT_CASE(aurvy_charge_current_needs_write_test),
 	KUNIT_CASE(aurvy_sleep_drain_rate_test),
 	KUNIT_CASE(aurvy_wakelock_protection_test),
 	KUNIT_CASE(aurvy_identity_invariants_test),
