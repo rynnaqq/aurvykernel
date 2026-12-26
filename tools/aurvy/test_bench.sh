@@ -2,8 +2,9 @@
 # Checks the numbers "aurvy_bench.sh show" prints for a made-up recording: 48 FPS
 # with the feature off, 58 FPS with it on, and a heat limit in the last two rounds.
 cd "$(dirname "$0")" || exit 1
-rec=$(mktemp) || exit 1
-trap 'rm -f "$rec"' EXIT
+dir=$(mktemp -d) || exit 1
+trap 'rm -rf "$dir"' EXIT
+rec=$dir/rec
 
 awk 'BEGIN {
     print "H gpu 19 2200000 8 GPU minimum 663 MHz"
@@ -39,3 +40,16 @@ Big cores: limited 25% of the time, down to 1300 MHz
 GPU: limited 25% of the time by THERMAL_AP (heat)
 WANT
 echo "ok - aurvy_bench_game_summary"
+
+# Some thermal modules fake the temperature files. The recorder must still see the
+# real heat, or it would not stop itself at 48 C battery temperature.
+eval "$(sed -n '/^rd()/p; /^sample()/,/^}/p' aurvy_bench.sh | sed "s|/sys/kernel/aurvy|$dir|")"
+echo -1 > "$dir/fake"
+printf 'soc_max_mc=81000\ngpu1_mc=missing\nbattery_mc=49000\n' > "$dir/thermal_stats"
+ZS=$dir/fake ZG=$dir/fake ZB=$dir/fake BIG=$dir GED=$dir GPUFREQ=$dir BATT=$dir w=1 HOT=
+sample > "$dir/out"
+read -r line < "$dir/out"
+case "$line$HOT" in
+    "S 1 81000 -1 49000 "*1) echo "ok - aurvy_bench_real_temperature" ;;
+    *) echo "not ok - aurvy_bench_real_temperature: $line"; exit 1 ;;
+esac

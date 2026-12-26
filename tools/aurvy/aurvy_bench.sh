@@ -89,6 +89,10 @@ pause() { p=0; while [ $p -lt "$1" ]; do sleep 1; p=$((p + 1)); done; }
 # step/who limits it, battery current/voltage/status
 sample() {
     rd "$ZS"; soc=${V:-0}; rd "$ZG"; gt=${V:-0}; rd "$ZB"; bt=${V:-0}
+    # A thermal module can fake those files, so our kernel's own readings come first.
+    { while IFS='=' read -r k v; do case "$k=$v" in
+        *missing) ;; soc_max_mc=*) soc=$v ;; gpu1_mc=*) gt=$v ;; battery_mc=*) bt=$v ;;
+    esac; done < /sys/kernel/aurvy/thermal_stats; } 2>/dev/null
     rd "$BIG/scaling_cur_freq"; cur=${V:-0}; rd "$BIG/scaling_max_freq"; max=${V:-0}
     rd $GED/current_freqency; gf=${V#* }
     fl=-1 lim=0 who=-
