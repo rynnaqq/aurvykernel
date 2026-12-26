@@ -331,13 +331,18 @@ jobs:
           {
             echo "## AurvyKernelGoBrrrr (Android 12 GKI 5.10)"
             echo ""
-            echo "KMI-verified Android 12 GKI 2.0 (\`arm64\`) performance & stability kernel with **BORE 5.1.0**, **TCP BBRv3 + FQ**, **KMI-safe RCU_LAZY**, **ADIOS + CoDel WBT**, and **ARM64 CE/NEON Hardware Crypto**."
+            echo "KMI-verified Android 12 GKI 2.0 (\`arm64\`, **0 KMI CRC mismatches**) performance & stability kernel compiled with **FullLTO + -O3 + Cortex-A76/A55 scheduling tune**:"
             echo ""
-            echo "### Choose Your Variant"
-            echo "| Variant | Zip Pattern | Best For |"
+            echo "- **Scheduler & Input:** BORE 5.1.0, EAS + TEO CPUIdle, Thermal-Aware Touch Response Engine v2, Linux 5.16 \`futex_waitv()\` backport (Winlator/Box64/Wine \`fsync\`)"
+            echo "- **Power & Charging:** Gaming Bypass Charging + Charge Limit v2 (\`mtk-master-charger\` hardware verified), KMI-safe \`RCU_LAZY\`, Workqueue Power Efficient, Wakelock Auditor & Safe Blocker"
+            echo "- **Memory, Storage & Network:** ZRAM (\`lz4\`/\`zstd\`, \`page_cluster=0\`), mobile-tuned \`DAMON_RECLAIM\`, ADIOS + CoDel \`BLK_WBT\`, TCP BBRv3 + FQ, ARM64 CE/NEON crypto, KMI-safe container support (\`MACVLAN\`, \`SQUASHFS\`, \`TMPFS_POSIX_ACL\`)"
+            echo ""
+            echo "### Downloads"
+            echo "| Artifact | File Pattern | Best For |"
             echo "|---|---|---|"
-            echo "| **Vanilla** | \`AurvyKernel-*-Vanilla-*.zip\` | Clean GKI 2.0 kernel (no built-in root) — patch with Magisk, BakaSU LKM, KernelSU / KSU-Next / SukiSU LKM, or APatch |"
-            echo "| **BakaSU + SUSFS v2.4.0** | \`AurvyKernel-*-BakaSU-*.zip\` | Built-in BakaSU root + SUSFS v2.4.0 hiding (mount/path/kstat/maps/kallsyms) — flash directly, no \`boot.img\` patching needed |"
+            echo "| **Vanilla Kernel** | \`AurvyKernel-*-Vanilla-*.zip\` | Clean GKI 2.0 kernel (no built-in root): patch with Magisk, BakaSU LKM, KernelSU / KSU-Next / SukiSU LKM, or APatch |"
+            echo "| **BakaSU + SUSFS v2.4.0** | \`AurvyKernel-*-BakaSU-*.zip\` | Built-in BakaSU root + SUSFS v2.4.0 hiding (mount/path/kstat/maps/kallsyms): flash directly, no \`boot.img\` patching needed |"
+            echo "| **AURVY Control WebUI** | \`AurvyControl-KSU-Module.zip\` | Native BakaSU / KernelSU WebUI module for Gaming Bypass, Touch Boost, DAMON, TCP/I/O, Wakelock Blocker & boot persistence |"
             echo ""
             for info in release-assets/BUILD_INFO-*.txt; do
               [[ -f "$info" ]] || continue
