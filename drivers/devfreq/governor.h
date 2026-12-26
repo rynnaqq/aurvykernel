@@ -72,4 +72,12 @@ static inline int devfreq_update_stats(struct devfreq *df)
 {
 	return df->profile->get_dev_status(df->dev.parent, &df->last_status);
 }
+
+#ifdef CONFIG_AURVY_DEVFREQ_BOOST
+void aurvy_devfreq_boost_attach(struct devfreq *df);
+void aurvy_devfreq_boost_detach(struct devfreq *df);
+#else
+static inline void aurvy_devfreq_boost_attach(struct devfreq *df) {}
+static inline void aurvy_devfreq_boost_detach(struct devfreq *df) {}
+#endif
 #endif /* _GOVERNOR_H */

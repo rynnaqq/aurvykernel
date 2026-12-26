@@ -13,8 +13,28 @@
 #include "governor.h"
 
 /* Default constants for DevFreq-Simple-Ondemand (DFSO) */
+#ifdef CONFIG_AURVY_DEVFREQ_TUNING
+/* Ramp up earlier and hold the speed longer than the stock 90/5. */
+static unsigned int upthreshold = 75;
+module_param(upthreshold, uint, 0644);
+MODULE_PARM_DESC(upthreshold, "Load % above which the device goes to its maximum (<= 100)");
+
+static unsigned int downdifferential = 15;
+module_param(downdifferential, uint, 0644);
+MODULE_PARM_DESC(downdifferential, "Load % below upthreshold where the speed is held (<= upthreshold)");
+
+static bool override_driver_data;
+module_param(override_driver_data, bool, 0644);
+MODULE_PARM_DESC(override_driver_data, "Use these values even if the driver supplies its own");
+
+#define DFSO_UPTHRESHOLD	READ_ONCE(upthreshold)
+#define DFSO_DOWNDIFFERENCTIAL	READ_ONCE(downdifferential)
+#else
+static const bool override_driver_data;
 #define DFSO_UPTHRESHOLD	(90)
 #define DFSO_DOWNDIFFERENCTIAL	(5)
+#endif
+
 static int devfreq_simple_ondemand_func(struct devfreq *df,
 					unsigned long *freq)
 {
@@ -31,7 +51,7 @@ static int devfreq_simple_ondemand_func(struct devfreq *df,
 
 	stat = &df->last_status;
 
-	if (data) {
+	if (data && !READ_ONCE(override_driver_data)) {
 		if (data->upthreshold)
 			dfso_upthreshold = data->upthreshold;
 		if (data->downdifferential)

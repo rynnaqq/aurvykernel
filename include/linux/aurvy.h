@@ -123,6 +123,29 @@ static inline bool aurvy_touch_wants_big_cluster(int abs_dx, int abs_dy,
 }
 
 /**
+ * aurvy_calc_devfreq_boost_khz - Compute a devfreq boost floor for PM QoS.
+ * @min_hz: Lowest device frequency (Hz).
+ * @max_hz: Highest device frequency (Hz).
+ * @pct: Requested percentage of the frequency span (clamped to 0..85%).
+ *
+ * Returns kHz, the unit devfreq expects in DEV_PM_QOS_MIN_FREQUENCY, or 0 (no
+ * floor) when there is nothing to boost.
+ */
+static inline unsigned int aurvy_calc_devfreq_boost_khz(unsigned long min_hz,
+							unsigned long max_hz,
+							unsigned int pct)
+{
+	if (max_hz <= min_hz || pct == 0)
+		return 0;
+
+	if (pct > AURVY_TOUCH_BOOST_MAX_PCT)
+		pct = AURVY_TOUCH_BOOST_MAX_PCT;
+
+	return (unsigned int)div_u64(min_hz + div_u64((u64)(max_hz - min_hz) * pct, 100),
+				     1000);
+}
+
+/**
  * aurvy_charge_eval_state_v2 - Evaluate charging limit, bypass & thermal guard.
  * @enabled: Whether user enabled charging limit control.
  * @bypass: Gaming bypass / battery-idle mode (pause charging while plugged in).
