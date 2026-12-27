@@ -46,6 +46,15 @@ split_boot;
 
 flash_boot;
 
+# Bigger swap from the next start on. Start scripts need root.
+for d in ksu magisk ap; do
+  [ -d /data/adb/$d ] || continue;
+  mkdir -p /data/adb/service.d;
+  cp -f $AKHOME/aurvy-swap.sh /data/adb/service.d/ && chmod 755 /data/adb/service.d/aurvy-swap.sh &&
+    ui_print "  Swap     : 90% of RAM from the next start on";
+  break;
+done;
+
 ui_print "-------------------------------------------";
 ui_print "  AurvyKernelGoBrrrr flashed! Reboot & enjoy.";
 ui_print " ";

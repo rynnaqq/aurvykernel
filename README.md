@@ -53,6 +53,7 @@ Every CI run builds **both** KMI-safe variants in parallel from the same tuned b
 - **Peripherals & Packaging**:
   - `/dev/input/js*` joystick API (`INPUT_JOYDEV`), PlayStation/Xbox/Nintendo/Logitech/Corsair/SteelSeries/Asus HID drivers, and USB-C Gigabit Ethernet adapters.
   - Universal GKI 2.0 **AnyKernel3** zip (`split_boot` + `flash_boot`) swaps only the kernel `Image` without unpacking or breaking your ramdisk.
+  - On rooted phones it also adds a start script that raises the compressed swap (zram) to 90% of RAM, so big games do not run out of memory. Delete `/data/adb/service.d/aurvy-swap.sh` to go back to the stock size.
 
 ---
 
