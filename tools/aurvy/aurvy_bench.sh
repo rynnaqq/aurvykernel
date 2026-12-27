@@ -3,9 +3,11 @@
 #
 # Game benchmark: open your game, start this, unplug the cable and play. It turns
 # one feature off and on in rounds (OFF ON ON OFF OFF ON ON OFF) and compares them.
-#   sh aurvy_bench.sh game [gpu|touch|cass|bore|ddr|none] [minutes]
+#   sh aurvy_bench.sh game [gpu|touch|ddr|mem|cass|bore|none] [minutes]
 #        gpu = minimum GPU speed (GPU_PCT, default 60% of the top speed)
-#        none = only record, and never stop early. Default: gpu, 8 minutes
+#        mem = swap out idle apps earlier, so the game's files stay in memory
+#        none = only record. Default: gpu, 8 minutes
+#        gpu, touch and ddr add heat, so they stop early when the phone is hot.
 #        Raw numbers for a closer look are saved next to the result (.why, .log).
 #   sh aurvy_bench.sh show [file]   print the last result
 #   sh aurvy_bench.sh stop          stop early and put the setting back
@@ -31,9 +33,9 @@ zone() {
     done
 }
 
-# Sets NODE, OFF, ON and WHAT for one feature.
+# Sets NODE, OFF, ON and WHAT for one feature. LOAD: it raises speeds.
 knob() {
-    NODE='' OFF='' ON='' WHAT='' K=$1
+    NODE='' OFF='' ON='' WHAT='' LOAD='' K=$1
     case "$K" in
         gpu)
             NODE=$GED/custom_boost_gpu_freq
@@ -44,13 +46,14 @@ knob() {
                 if (!max) max = $2
                 if ($2 * 100 >= max * pct) { i = $1 + 0; f = $2 }
             } END { if (f) print i, int(f / 1000) }' $GPUFREQ/gpu_working_opp_table 2>/dev/null)
-            ON=$1 WHAT="GPU minimum $2 MHz" ;;
-        touch) NODE=/sys/module/aurvy_touch_boost/parameters/enabled OFF=N ON=Y WHAT="Touch boost" ;;
+            ON=$1 WHAT="GPU minimum $2 MHz" LOAD=1 ;;
+        touch) NODE=/sys/module/aurvy_touch_boost/parameters/enabled OFF=N ON=Y WHAT="Touch boost" LOAD=1 ;;
         cass) NODE=/proc/sys/kernel/sched_cass OFF=0 ON=1 WHAT="CASS" ;;
         bore) NODE=/proc/sys/kernel/sched_burst_penalty_scale OFF=0 ON=1280 WHAT="BORE" ;;
-        ddr) NODE=/sys/module/aurvy_devfreq_boost/parameters/boost_ddr OFF=N ON=Y WHAT="DRAM boost" ;;
+        ddr) NODE=/sys/module/aurvy_devfreq_boost/parameters/boost_ddr OFF=N ON=Y WHAT="DRAM boost" LOAD=1 ;;
+        mem) NODE=/proc/sys/vm/swappiness; rd $NODE; OFF=$V ON=160 WHAT="Swappiness 160" ;;
         none) WHAT="Recording only"; return ;;
-        *) die "Unknown feature '$K'. Choose gpu, touch, cass, bore, ddr or none." ;;
+        *) die "Unknown feature '$K'. Choose gpu, touch, ddr, mem, cass, bore or none." ;;
     esac
     rd "$NODE"; ORIG=$V
     [ -n "$ORIG" ] && [ -n "$OFF" ] && [ -n "$ON" ] || die "This phone or kernel has no switch for '$K'."
@@ -96,7 +99,7 @@ sample() {
         *missing) ;; soc_max_mc=*) soc=$v ;; gpu1_mc=*) gt=$v ;; battery_mc=*) bt=$v ;;
     esac; done < /sys/kernel/aurvy/thermal_stats; } 2>/dev/null
     rd "$BIG/scaling_cur_freq"; cur=${V:-0}; rd "$BIG/scaling_max_freq"; max=${V:-0}
-    rd $GED/current_freqency; gf=${V#* }
+    rd $GED/current_freqency; gf=${V#* } gi=${V%% *}
     fl=-1 lim=0 who=-
     { while read -r id name x c f ce x; do
         case "$id" in [0-9]*) ;; *) continue ;; esac
@@ -104,11 +107,13 @@ sample() {
         # SEGMENT is this chip's own permanent top speed, not a limit on it.
         [ "$name" != SEGMENT ] && [ "$ce" = 1 ] && [ "$c" -gt $lim ] && { lim=$c; who=$name; }
     done < $GPUFREQ/limit_table; } 2>/dev/null
+    # A GPU locked to a faster step (tuning apps do that) ignores the limit.
+    [ "${gi:-99}" -lt $lim ] && lim=0 who=-
     rd $GED/gpu_utilization; gu=$V
     rd $BATT/current_now; ua=${V:-0}; rd $BATT/voltage_now; uv=${V:-0}; rd $BATT/status
     echo "S $w $soc $gt $bt $cur $max ${gf:-0} $fl $lim $who $ua $uv ${V:-?} $gu"
-    # Testing a feature adds load, so end that before anything gets damaged.
-    [ -n "$NODE" ] && { [ "$bt" -ge 48000 ] || [ "$soc" -ge 95000 ]; } && HOT=1
+    # A feature that raises speeds adds heat, so end that before anything gets damaged.
+    [ -n "$LOAD" ] && { [ "$bt" -ge 48000 ] || [ "$soc" -ge 95000 ]; } && HOT=1
 }
 
 # W: window, round, state, start, end. C: heat controls in use. F: frames per layer.
