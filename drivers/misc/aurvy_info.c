@@ -43,6 +43,8 @@ static bool last_sleep_charging;
 static u64 total_sleep_sec;
 static u64 unplugged_sleep_sec;
 static int unplugged_delta_pct;
+static u64 standby_ns;
+static int standby_pct = -1;	/* -1: charging or unknown */
 
 /* Peak thermal monitor: sampled only while the system is awake. */
 #define AURVY_THERMAL_SAMPLE_MS	2000
@@ -180,6 +182,16 @@ static int aurvy_pm_notifier_cb(struct notifier_block *nb,
 							    &sleep_start_uah,
 							    &sleep_start_has_uah,
 							    &sleep_start_charging);
+		if (sleep_start_valid && !sleep_start_charging) {
+			unplugged_delta_pct +=
+				aurvy_standby_gap_drop(standby_pct, sleep_start_pct,
+						       div_u64(sleep_start_ns - standby_ns,
+							       NSEC_PER_SEC));
+			standby_pct = sleep_start_pct;
+		} else {
+			standby_pct = -1;
+		}
+		standby_ns = sleep_start_ns;
 		sleep_pending = true;
 		mutex_unlock(&sleep_report_lock);
 	} else if (action == PM_POST_SUSPEND) {
@@ -228,7 +240,11 @@ static int aurvy_pm_notifier_cb(struct notifier_block *nb,
 				unplugged_sleep_sec += dur_sec;
 				if (delta_pct > 0)
 					unplugged_delta_pct += delta_pct;
+				standby_pct = end_pct;
+			} else {
+				standby_pct = -1;
 			}
+			standby_ns = now_ns;
 		}
 		mutex_unlock(&sleep_report_lock);
 	}

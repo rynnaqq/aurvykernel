@@ -3,9 +3,12 @@
 #
 # Game benchmark: open your game, start this, unplug the cable and play. It turns
 # one feature off and on in rounds (OFF ON ON OFF OFF ON ON OFF) and compares them.
-#   sh aurvy_bench.sh game [gpu|touch|cass|bore|ddr|none] [minutes]
+#   sh aurvy_bench.sh game [gpu|touch|ddr|mem|cass|bore|none] [minutes]
 #        gpu = minimum GPU speed (GPU_PCT, default 60% of the top speed)
+#        mem = swap out idle apps earlier, so the game's files stay in memory
 #        none = only record. Default: gpu, 8 minutes
+#        gpu, touch and ddr add heat, so they stop early when the phone is hot.
+#        Raw numbers for a closer look are saved next to the result (.why, .log).
 #   sh aurvy_bench.sh show [file]   print the last result
 #   sh aurvy_bench.sh stop          stop early and put the setting back
 #
@@ -30,9 +33,9 @@ zone() {
     done
 }
 
-# Sets NODE, OFF, ON and WHAT for one feature.
+# Sets NODE, OFF, ON and WHAT for one feature. LOAD: it raises speeds.
 knob() {
-    NODE='' OFF='' ON='' WHAT='' K=$1
+    NODE='' OFF='' ON='' WHAT='' LOAD='' K=$1
     case "$K" in
         gpu)
             NODE=$GED/custom_boost_gpu_freq
@@ -43,13 +46,14 @@ knob() {
                 if (!max) max = $2
                 if ($2 * 100 >= max * pct) { i = $1 + 0; f = $2 }
             } END { if (f) print i, int(f / 1000) }' $GPUFREQ/gpu_working_opp_table 2>/dev/null)
-            ON=$1 WHAT="GPU minimum $2 MHz" ;;
-        touch) NODE=/sys/module/aurvy_touch_boost/parameters/enabled OFF=N ON=Y WHAT="Touch boost" ;;
+            ON=$1 WHAT="GPU minimum $2 MHz" LOAD=1 ;;
+        touch) NODE=/sys/module/aurvy_touch_boost/parameters/enabled OFF=N ON=Y WHAT="Touch boost" LOAD=1 ;;
         cass) NODE=/proc/sys/kernel/sched_cass OFF=0 ON=1 WHAT="CASS" ;;
         bore) NODE=/proc/sys/kernel/sched_burst_penalty_scale OFF=0 ON=1280 WHAT="BORE" ;;
-        ddr) NODE=/sys/module/aurvy_devfreq_boost/parameters/boost_ddr OFF=N ON=Y WHAT="DRAM boost" ;;
+        ddr) NODE=/sys/module/aurvy_devfreq_boost/parameters/boost_ddr OFF=N ON=Y WHAT="DRAM boost" LOAD=1 ;;
+        mem) NODE=/proc/sys/vm/swappiness; rd $NODE; OFF=$V ON=160 WHAT="Swappiness 160" ;;
         none) WHAT="Recording only"; return ;;
-        *) die "Unknown feature '$K'. Choose gpu, touch, cass, bore, ddr or none." ;;
+        *) die "Unknown feature '$K'. Choose gpu, touch, ddr, mem, cass, bore or none." ;;
     esac
     rd "$NODE"; ORIG=$V
     [ -n "$ORIG" ] && [ -n "$OFF" ] && [ -n "$ON" ] || die "This phone or kernel has no switch for '$K'."
@@ -78,6 +82,7 @@ stop() {
 
 finish() {
     [ -n "$NODE" ] && echo "$ORIG" > "$NODE"
+    kill "$KLOG" 2>/dev/null
     [ -n "$WAS" ] || dumpsys SurfaceFlinger --timestats -disable -clear > /dev/null
     rm -f $DIR/pid
     cmd notification post -t "AURVY benchmark" aurvy "Finished. Plug in and run: show" > /dev/null 2>&1
@@ -86,11 +91,15 @@ finish() {
 pause() { p=0; while [ $p -lt "$1" ]; do sleep 1; p=$((p + 1)); done; }
 
 # S: window, chip/GPU/battery temperature, big cores now/limit, GPU now/minimum/limit
-# step/who limits it, battery current/voltage/status
+# step/who limits it, battery current/voltage/status, GPU load/blocked/idle
 sample() {
     rd "$ZS"; soc=${V:-0}; rd "$ZG"; gt=${V:-0}; rd "$ZB"; bt=${V:-0}
+    # A thermal module can fake those files, so our kernel's own readings come first.
+    { while IFS='=' read -r k v; do case "$k=$v" in
+        *missing) ;; soc_max_mc=*) soc=$v ;; gpu1_mc=*) gt=$v ;; battery_mc=*) bt=$v ;;
+    esac; done < /sys/kernel/aurvy/thermal_stats; } 2>/dev/null
     rd "$BIG/scaling_cur_freq"; cur=${V:-0}; rd "$BIG/scaling_max_freq"; max=${V:-0}
-    rd $GED/current_freqency; gf=${V#* }
+    rd $GED/current_freqency; gf=${V#* } gi=${V%% *}
     fl=-1 lim=0 who=-
     { while read -r id name x c f ce x; do
         case "$id" in [0-9]*) ;; *) continue ;; esac
@@ -98,10 +107,13 @@ sample() {
         # SEGMENT is this chip's own permanent top speed, not a limit on it.
         [ "$name" != SEGMENT ] && [ "$ce" = 1 ] && [ "$c" -gt $lim ] && { lim=$c; who=$name; }
     done < $GPUFREQ/limit_table; } 2>/dev/null
+    # A GPU locked to a faster step (tuning apps do that) ignores the limit.
+    [ "${gi:-99}" -lt $lim ] && lim=0 who=-
+    rd $GED/gpu_utilization; gu=$V
     rd $BATT/current_now; ua=${V:-0}; rd $BATT/voltage_now; uv=${V:-0}; rd $BATT/status
-    echo "S $w $soc $gt $bt $cur $max ${gf:-0} $fl $lim $who $ua $uv ${V:-?}"
-    # The test adds load, so end it before anything gets damaged.
-    [ "$bt" -ge 48000 ] || [ "$soc" -ge 95000 ] && HOT=1
+    echo "S $w $soc $gt $bt $cur $max ${gf:-0} $fl $lim $who $ua $uv ${V:-?} $gu"
+    # A feature that raises speeds adds heat, so end that before anything gets damaged.
+    [ -n "$LOAD" ] && { [ "$bt" -ge 48000 ] || [ "$soc" -ge 95000 ]; } && HOT=1
 }
 
 # W: window, round, state, start, end. C: heat controls in use. F: frames per layer.
@@ -110,7 +122,8 @@ frames() {
     echo "W $w $b $st $last ${V%% *}"; last=${V%% *}
     for c in /sys/class/thermal/cooling_device*; do
         rd "$c/cur_state"
-        case "$V" in ''|0) ;; *) rd "$c/type"; echo "C $w $V" ;; esac
+        # Transsion's cooler idles at 10000000000, not at 0.
+        case "$V" in ''|0|10000000000) ;; *) rd "$c/type"; echo "C $w $V" ;; esac
     done
     dumpsys SurfaceFlinger --timestats -dump -clear -maxlayers 8 | awk -v w="$w" '
         /^uid = / { uid = $3 }
@@ -122,6 +135,17 @@ frames() {
         }'
 }
 
+# What the game may be waiting for: memory, storage, a free core or the GPU.
+why() {
+    echo "@ $w $last"
+    set --
+    for p in $(cat /dev/cpuset/top-app/cgroup.procs); do
+        set -- "$@" /proc/$p/task/[0-9]*/stat /proc/$p/task/[0-9]*/schedstat
+    done
+    grep -s '' /proc/pressure/* /proc/vmstat /proc/meminfo /proc/stat \
+        $GPUFREQ/gpufreq_status /sys/class/devfreq/*/cur_freq "$@"
+}
+
 record() {
     knob "$1"; echo $$ > $DIR/pid
     for BIG in /sys/devices/system/cpu/cpufreq/policy*; do :; done
@@ -131,6 +155,7 @@ record() {
     dumpsys SurfaceFlinger --timestats -enable -clear > /dev/null
     OUT=$DIR/$(date +%Y%m%d-%H%M%S)-$K.txt
     rd "$BIG/cpuinfo_max_freq"; echo "H $K ${ON:--} ${V:-0} $2 $WHAT" > "$OUT"
+    dmesg -w > "$OUT.log" 2>/dev/null & KLOG=$!
     pause 20
     b=0 w=0 last=0 HOT='' wins=$(($2 * 60 / 8 / 5 - 1))
     while [ $b -lt 8 ] && [ -z "$HOT" ]; do
@@ -142,8 +167,11 @@ record() {
         n=0
         while [ $n -lt $wins ] && [ -z "$HOT" ]; do
             w=$((w + 1)); n=$((n + 1)); s=0
+            # Counts the real clock ticks of every core. The speed files only show the request.
+            simpleperf stat -a --per-core -e cpu-cycles --csv --duration 4 >> "$OUT.why" 2>&1 &
             while [ $s -lt 5 ]; do sleep 1; sample; s=$((s + 1)); done
             frames
+            why >> "$OUT.why" 2>/dev/null
         done
         b=$((b + 1))
     done >> "$OUT"

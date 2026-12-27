@@ -127,6 +127,7 @@ if [ "${CAP:-0}" -gt 17 ] 2>/dev/null; then # 15% floor + 2% hysteresis
     echo "  Bypass ON  (T+5s): state_limited=$LIMITED | hw_bypass_charger=$HW_BYP | current_now=${CURR_MID} uA | ADC=${ADC_MID} mA"
     if [ "$LIMITED" = "1" ] && [ "$HW_BYP" = "1" ]; then
         ok "Native hardware Gaming Bypass engaged (hw_bypass_charger=1, ADC=${ADC_MID} mA)"
+        [ "$CURR_MID" -lt -200000 ] 2>/dev/null && warn "The battery still supplies $((-CURR_MID / 1000)) mA: the charger cannot keep up with what the phone is doing right now"
     else
         warn "Bypass state_limited=$LIMITED hw_bypass_charger=$HW_BYP (check if USB charger is plugged in)"
     fi

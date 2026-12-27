@@ -744,7 +744,7 @@ package_anykernel() {
     cp -a "$ANYKERNEL_DIR/." "$stage_dir/"
     rm -rf "$stage_dir/.git" "$stage_dir/.gitignore" "$stage_dir/README.md"
 
-    cp -f "$SCRIPT_DIR/anykernel/anykernel.sh" "$stage_dir/anykernel.sh"
+    cp -f "$SCRIPT_DIR/anykernel/anykernel.sh" "$SCRIPT_DIR/anykernel/aurvy-swap.sh" "$stage_dir/"
     local escaped_banner="${v_banner//&/\\&}"
     escaped_banner="${escaped_banner//\//\\/}"
     if [[ -f "$SCRIPT_DIR/anykernel/banner" ]]; then
