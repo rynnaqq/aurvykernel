@@ -305,6 +305,26 @@ static inline unsigned int aurvy_calc_drain_rate_x100(int delta_pct,
 	return (unsigned int)rate;
 }
 
+/* Awake for longer than this between two sleeps: someone used the phone. */
+#define AURVY_STANDBY_GAP_SEC 120
+
+/**
+ * aurvy_standby_gap_drop - Battery percent lost while awake between two sleeps.
+ * @prev_pct: Battery percentage after the previous sleep, -1 if it was charging.
+ * @pct: Battery percentage before this sleep.
+ * @gap_sec: Seconds awake in between.
+ *
+ * The gauge only updates while the system is awake and most sleeps last under a
+ * minute, so nearly all standby loss shows up here and not within a sleep.
+ */
+static inline int aurvy_standby_gap_drop(int prev_pct, int pct, u64 gap_sec)
+{
+	if (gap_sec > AURVY_STANDBY_GAP_SEC || prev_pct <= pct)
+		return 0;
+
+	return prev_pct - pct;
+}
+
 static inline bool aurvy_strcasestr(const char *haystack, const char *needle)
 {
 	size_t i;

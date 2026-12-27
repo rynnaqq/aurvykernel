@@ -161,6 +161,16 @@ static void test_sleep_drain_rate(void)
 	assert(aurvy_calc_drain_rate_x100(1, 3600) == 100U);
 	assert(aurvy_calc_drain_rate_x100(1, 7200) == 50U);
 	assert(aurvy_calc_drain_rate_x100(3, 28800) == 37U);
+
+	/* The gauge moves while briefly awake between two sleeps */
+	assert(aurvy_standby_gap_drop(44, 43, 1) == 1);
+	assert(aurvy_standby_gap_drop(44, 44, 1) == 0);
+	assert(aurvy_standby_gap_drop(44, 42, AURVY_STANDBY_GAP_SEC) == 2);
+	/* Someone used the phone in between: not standby */
+	assert(aurvy_standby_gap_drop(44, 40, AURVY_STANDBY_GAP_SEC + 1) == 0);
+	/* Charged in between, or no earlier unplugged sleep (-1) */
+	assert(aurvy_standby_gap_drop(44, 45, 1) == 0);
+	assert(aurvy_standby_gap_drop(-1, 44, 1) == 0);
 	printf("ok 5 - aurvy_sleep_drain_rate_test\n");
 }
 
