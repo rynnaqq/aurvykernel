@@ -48,6 +48,7 @@ Every CI run builds **both** KMI-safe variants in parallel from the same tuned b
   - Enables ARMv8 Crypto Extensions & NEON assembly (`CHACHA20_NEON`, `POLY1305_NEON`, `NHPOLY1305_NEON`, `AES_ARM64_CE_CCM`, `GHASH_ARM64_CE`, `SHA1/SHA512_ARM64_CE`, `CRCT10DIF_ARM64_CE`) to accelerate WireGuard VPN, Wi-Fi WPA2/WPA3 (AES-CCM), TLS, and storage encryption at lower CPU power.
 - **Memory & Storage I/O**:
   - Built-in crypto backends (`LZO`, `LZO-RLE`, `LZ4`, `LZ4HC`, `ZSTD`) for stock vendor `zram.ko` without breaking KMI.
+  - One missing piece of a file reads at most 128 KB around it, not up to 1 MB, so less is thrown out when RAM is full. `echo 0 > /sys/module/filemap/parameters/mmap_readaround_kb` as root turns this off.
   - Low-jitter page allocation (`# CONFIG_INIT_ON_ALLOC_DEFAULT_ON is not set`, overridable via `init_on_alloc=1`) while keeping `CFI_CLANG`, `SHADOW_CALL_STACK`, `HARDENED_USERCOPY`, and `SLAB_FREELIST_HARDENED` enabled.
   - **ADIOS** (default), **BFQ**, and **Kyber** I/O schedulers + KMI-safe **CoDel Writeback Throttling** (`CONFIG_BLK_WBT=y`, `CONFIG_BLK_WBT_MQ=y` via `ANDROID_KABI_USE` in `struct request`) to keep foreground app/game reads smooth on UFS 2.x and eMMC 5.1.
 - **Peripherals & Packaging**:

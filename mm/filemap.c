@@ -11,6 +11,8 @@
  * the NFS filesystem used to do this differently, for example)
  */
 #include <linux/export.h>
+#include <linux/aurvy.h>
+#include <linux/moduleparam.h>
 #include <linux/compiler.h>
 #include <linux/dax.h>
 #include <linux/fs.h>
@@ -2618,6 +2620,20 @@ static int lock_page_maybe_drop_mmap(struct vm_fault *vmf, struct page *page,
 }
 
 
+#ifdef CONFIG_AURVY_VM_TUNING
+/*
+ * A single mmap miss reads the whole read-ahead window around it. That is 128 KiB
+ * by default, but 1 MiB for /data on the X6882. With little free memory it threw
+ * out pages the game needed again a moment later. Limit only this case;
+ * sequential access still gets the full window. 0 means no limit.
+ */
+static unsigned int mmap_readaround_kb __read_mostly = 128;
+module_param(mmap_readaround_kb, uint, 0644);
+MODULE_PARM_DESC(mmap_readaround_kb, "Most KiB to read around one mmap miss (0=no limit)");
+#else
+static const unsigned int mmap_readaround_kb;
+#endif
+
 /*
  * Synchronous readahead happens when we don't even find a page in the page
  * cache at all.  We don't want to perform IO under the mmap sem, so if we have
@@ -2632,7 +2648,7 @@ static struct file *do_sync_mmap_readahead(struct vm_fault *vmf)
 	struct address_space *mapping = file->f_mapping;
 	DEFINE_READAHEAD(ractl, file, mapping, vmf->pgoff);
 	struct file *fpin = NULL;
-	unsigned int mmap_miss;
+	unsigned int mmap_miss, around;
 
 	/* If we don't want any read-ahead, don't bother */
 	if (vmf->vma->vm_flags & VM_RAND_READ)
@@ -2662,9 +2678,11 @@ static struct file *do_sync_mmap_readahead(struct vm_fault *vmf)
 	 * mmap read-around
 	 */
 	fpin = maybe_unlock_mmap_for_io(vmf, fpin);
-	ra->start = max_t(long, 0, vmf->pgoff - ra->ra_pages / 2);
-	ra->size = ra->ra_pages;
-	ra->async_size = ra->ra_pages / 4;
+	around = aurvy_readaround_pages(READ_ONCE(mmap_readaround_kb),
+					PAGE_SIZE / 1024, ra->ra_pages);
+	ra->start = max_t(long, 0, vmf->pgoff - around / 2);
+	ra->size = around;
+	ra->async_size = around / 4;
 	trace_android_vh_tune_mmap_readaround(ra->ra_pages, vmf->pgoff,
 			&ra->start, &ra->size, &ra->async_size);
 	ractl._index = ra->start;

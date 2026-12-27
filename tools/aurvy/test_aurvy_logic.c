@@ -260,9 +260,22 @@ static void test_cass_cpu_better(void)
 	printf("ok 9 - aurvy_cass_cpu_better_test\n");
 }
 
+static void test_readaround_pages(void)
+{
+	/* 128 KiB is 32 pages of 4 KiB; 0 keeps the device setting (1 MiB here) */
+	assert(aurvy_readaround_pages(128, 4, 256) == 32U);
+	assert(aurvy_readaround_pages(0, 4, 256) == 256U);
+	/* Never more than the device setting, never less than the missing page */
+	assert(aurvy_readaround_pages(1024, 4, 32) == 32U);
+	assert(aurvy_readaround_pages(1, 4, 256) == 1U);
+	/* 64 KiB pages */
+	assert(aurvy_readaround_pages(128, 64, 16) == 2U);
+	printf("ok 10 - aurvy_readaround_pages_test\n");
+}
+
 int main(void)
 {
-	printf("TAP version 14\n1..9\n");
+	printf("TAP version 14\n1..10\n");
 	test_touch_boost_math();
 	test_charge_hysteresis();
 	test_wakelock_protection();
@@ -272,6 +285,7 @@ int main(void)
 	test_touch_wants_big_cluster();
 	test_devfreq_boost_khz();
 	test_cass_cpu_better();
+	test_readaround_pages();
 	printf("PASS: all AURVY host logic unit tests succeeded.\n");
 	return 0;
 }

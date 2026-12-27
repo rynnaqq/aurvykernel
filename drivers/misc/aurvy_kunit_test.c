@@ -279,6 +279,18 @@ static void aurvy_wakelock_protection_test(struct kunit *test)
 	KUNIT_EXPECT_FALSE(test, aurvy_wl_is_protected("qcom_rx_wakelock"));
 }
 
+static void aurvy_readaround_pages_test(struct kunit *test)
+{
+	/* 128 KiB is 32 pages of 4 KiB; 0 keeps the device setting (1 MiB here) */
+	KUNIT_EXPECT_EQ(test, aurvy_readaround_pages(128, 4, 256), 32U);
+	KUNIT_EXPECT_EQ(test, aurvy_readaround_pages(0, 4, 256), 256U);
+	/* Never more than the device setting, never less than the missing page */
+	KUNIT_EXPECT_EQ(test, aurvy_readaround_pages(1024, 4, 32), 32U);
+	KUNIT_EXPECT_EQ(test, aurvy_readaround_pages(1, 4, 256), 1U);
+	/* 64 KiB pages */
+	KUNIT_EXPECT_EQ(test, aurvy_readaround_pages(128, 64, 16), 2U);
+}
+
 static void aurvy_identity_invariants_test(struct kunit *test)
 {
 	/* Kernel release must truthfully begin with real Linux 5.10. */
@@ -295,6 +307,7 @@ static struct kunit_case aurvy_test_cases[] = {
 	KUNIT_CASE(aurvy_touch_wants_big_cluster_test),
 	KUNIT_CASE(aurvy_devfreq_boost_khz_test),
 	KUNIT_CASE(aurvy_cass_cpu_better_test),
+	KUNIT_CASE(aurvy_readaround_pages_test),
 	KUNIT_CASE(aurvy_sleep_drain_rate_test),
 	KUNIT_CASE(aurvy_wakelock_protection_test),
 	KUNIT_CASE(aurvy_identity_invariants_test),
