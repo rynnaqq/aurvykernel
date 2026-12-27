@@ -193,6 +193,8 @@ PC=$(cat /proc/sys/vm/page-cluster 2>/dev/null)
 WMB=$(cat /proc/sys/vm/watermark_boost_factor 2>/dev/null)
 CPRO=$(cat /proc/sys/vm/compaction_proactiveness 2>/dev/null)
 [ "$PC" = "0" ] && ok "vm.page-cluster=0 (no wasted ZRAM readahead)" || warn "vm.page-cluster=$PC"
+RAKB=$(cat /sys/module/filemap/parameters/mmap_readaround_kb 2>/dev/null)
+[ "$RAKB" = "128" ] && ok "Reads 128 KB around a missing piece of a file, not 1 MB" || warn "mmap_readaround_kb=${RAKB:-missing}"
 [ "$WMB" = "0" ] && [ "$CPRO" = "10" ] && ok "Anti-stutter VM active (watermark_boost=0, compaction_proactiveness=10)" || warn "VM watermark_boost=$WMB compaction_proactiveness=$CPRO"
 if [ -r /sys/block/zram0/mm_stat ]; then
     awk '{

@@ -58,6 +58,25 @@ static inline unsigned int aurvy_calc_boost_freq(unsigned int min_freq,
 }
 
 /**
+ * aurvy_readaround_pages - Pages to read around one mmap miss.
+ * @limit_kb: Most KiB to read, 0 for no limit.
+ * @page_kb: Size of one page in KiB.
+ * @ra_pages: The device's own read-ahead setting, in pages.
+ *
+ * Returns at least one page and never more than the device setting.
+ */
+static inline unsigned int aurvy_readaround_pages(unsigned int limit_kb,
+						  unsigned int page_kb,
+						  unsigned int ra_pages)
+{
+	unsigned int pages = limit_kb / page_kb;
+
+	if (!limit_kb || pages >= ra_pages)
+		return ra_pages;
+	return pages ? pages : 1;
+}
+
+/**
  * aurvy_touch_wants_big_cluster - Does this touch justify boosting big cores?
  * @abs_dx: Distance moved on X since touch-down.
  * @abs_dy: Distance moved on Y since touch-down.

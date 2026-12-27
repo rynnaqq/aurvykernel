@@ -3,8 +3,9 @@
 #
 # Game benchmark: open your game, start this, unplug the cable and play. It turns
 # one feature off and on in rounds (OFF ON ON OFF OFF ON ON OFF) and compares them.
-#   sh aurvy_bench.sh game [gpu|touch|ddr|mem|cass|bore|none] [minutes]
+#   sh aurvy_bench.sh game [read|mem|gpu|touch|ddr|cass|bore|none] [minutes]
 #        gpu = minimum GPU speed (GPU_PCT, default 60% of the top speed)
+#        read = read 128 KB instead of up to 1 MB around a missing piece of a file
 #        mem = swap out idle apps earlier, so the game's files stay in memory
 #        none = only record. Default: gpu, 8 minutes
 #        gpu, touch and ddr add heat, so they stop early when the phone is hot.
@@ -51,9 +52,10 @@ knob() {
         cass) NODE=/proc/sys/kernel/sched_cass OFF=0 ON=1 WHAT="CASS" ;;
         bore) NODE=/proc/sys/kernel/sched_burst_penalty_scale OFF=0 ON=1280 WHAT="BORE" ;;
         ddr) NODE=/sys/module/aurvy_devfreq_boost/parameters/boost_ddr OFF=N ON=Y WHAT="DRAM boost" LOAD=1 ;;
+        read) NODE=/sys/module/filemap/parameters/mmap_readaround_kb OFF=0 ON=128 WHAT="Small read-around" ;;
         mem) NODE=/proc/sys/vm/swappiness; rd $NODE; OFF=$V ON=160 WHAT="Swappiness 160" ;;
         none) WHAT="Recording only"; return ;;
-        *) die "Unknown feature '$K'. Choose gpu, touch, ddr, mem, cass, bore or none." ;;
+        *) die "Unknown feature '$K'. Choose read, mem, gpu, touch, ddr, cass, bore or none." ;;
     esac
     rd "$NODE"; ORIG=$V
     [ -n "$ORIG" ] && [ -n "$OFF" ] && [ -n "$ON" ] || die "This phone or kernel has no switch for '$K'."
