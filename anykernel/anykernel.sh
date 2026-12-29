@@ -44,6 +44,23 @@ ui_print "-------------------------------------------";
 # (safe for Android 12+ GKI devices including init_boot, Magisk, and KernelSU setups)
 split_boot;
 
+# Save the old boot image, to undo a bad flash: fastboot flash boot <file>
+# Named after the running kernel, which is known to start. Never replace it: after two
+# flashes without a restart, the partition holds a kernel nobody has started yet.
+save_boot() {
+  local dir=/data/media/0/AurvyKernel file="boot-$(uname -r).img";
+  if [ -f "$dir/$file" ]; then
+    ui_print "  Backup   : already in AurvyKernel/$file";
+  elif [ -d "${dir%/*}" ] && mkdir -p $dir && cp -f $AKHOME/boot.img $dir/new.tmp && mv -f $dir/new.tmp "$dir/$file"; then
+    chown -R 1023:1023 $dir; chmod 775 $dir; chmod 664 "$dir/$file";
+    ui_print "  Backup   : old boot saved to AurvyKernel/$file";
+  else
+    rm -f $dir/new.tmp;
+    ui_print "  Backup   : FAILED, the old boot image was not saved";
+  fi;
+}
+save_boot;
+
 flash_boot;
 
 # Bigger swap from the next start on. Start scripts need root.

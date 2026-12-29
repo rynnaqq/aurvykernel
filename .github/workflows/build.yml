@@ -134,6 +134,7 @@ jobs:
           /tmp/test_aurvy_logic | tee aurvy_unit_tests.log
           sh tools/aurvy/test_bench.sh | tee -a aurvy_unit_tests.log
           sh tools/aurvy/test_swap.sh | tee -a aurvy_unit_tests.log
+          sh tools/aurvy/test_backup.sh | tee -a aurvy_unit_tests.log
 
           # Verify ARM64 KUnit suite object and dev Image were produced cleanly
           test -f out_kunit/drivers/misc/aurvy_kunit_test.o
