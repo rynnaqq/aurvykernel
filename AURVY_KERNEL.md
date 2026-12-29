@@ -18,7 +18,7 @@ AurvyKernel builds **two KMI-safe Android 12 GKI 5.10 variants** from the same t
 
 All shared config overrides live in [`arch/arm64/configs/aurvy.config`](arch/arm64/configs/aurvy.config) (merged onto `gki_defconfig` via Kbuild) so upstream merges remain clean and Android 12 GKI 2.0 KMI stays intact:
 
-- **Kernel branding**: Default `LOCALVERSION=-AurvyKernelGoBrrrr` with a fresh random 8-char hex build ID appended per build (e.g., `5.10.272-AurvyKernelGoBrrrr-2b1391d6`; customizable via `--localversion` and `--build-id`).
+- **Kernel branding**: Default `LOCALVERSION=-AurvyKernelGoBrrrr` with a fresh random 8-char hex build ID appended per build (e.g., `5.10.276-AurvyKernelGoBrrrr-2b1391d6`; customizable via `--localversion` and `--build-id`).
 - **CPU Scheduler & Power Efficiency**:
   - **BORE 5.1.0** (`CONFIG_SCHED_BORE=y`) ported to `5.10` using `ANDROID_KABI_USE(1..4)` in `struct sched_entity` (tunable via `/proc/sys/kernel/sched_burst_*`).
   - Full EAS compatibility across `schedutil`, `schedhorizon`, and `reflex` CPUFreq governors; `TEO` CPUIdle active by default (`rating=30`); power-efficient unbound workqueues enabled (`CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y`).

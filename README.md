@@ -11,7 +11,7 @@
 # AurvyKernelGoBrrrr — Android 12 GKI 5.10
 
 [![Build AurvyKernel](https://github.com/rynnaqq/aurvykernel/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/rynnaqq/aurvykernel/actions/workflows/build.yml)
-![Linux 5.10 GKI](https://img.shields.io/badge/Android%2012%20GKI-5.10.272%20arm64-3DDC84?logo=android&logoColor=white)
+![Linux 5.10 GKI](https://img.shields.io/badge/Android%2012%20GKI-5.10.276%20arm64-3DDC84?logo=android&logoColor=white)
 ![KMI Verified](https://img.shields.io/badge/GKI%202.0%20KMI-0%20CRC%20Mismatches-007EC6)
 ![Tested On](https://img.shields.io/badge/Tested-MediaTek%20Helio%20G99%20(MT6789)-orange)
 
@@ -55,6 +55,7 @@ Every CI run builds **both** KMI-safe variants in parallel from the same tuned b
   - `/dev/input/js*` joystick API (`INPUT_JOYDEV`), PlayStation/Xbox/Nintendo/Logitech/Corsair/SteelSeries/Asus HID drivers, and USB-C Gigabit Ethernet adapters.
   - Universal GKI 2.0 **AnyKernel3** zip (`split_boot` + `flash_boot`) swaps only the kernel `Image` without unpacking or breaking your ramdisk.
   - On rooted phones it also adds a start script that raises the compressed swap (zram) to 90% of RAM, so big games do not run out of memory. Delete `/data/adb/service.d/aurvy-swap.sh` to go back to the stock size.
+  - It first saves the old boot image to `AurvyKernel/` on the internal storage. To undo a bad flash: `fastboot flash boot boot-<version>.img`.
 
 ---
 
