@@ -25,7 +25,8 @@ BATT=/sys/class/power_supply/battery
 die() { echo "$1"; exit 1; }
 
 # First line of a file in V, without starting a process. Empty if unreadable.
-rd() { V=; { read -r V < "$1"; } 2>/dev/null; }
+# Android's read takes one byte at a time, but /proc/sys only answers once: 100 became 1.
+rd() { V=; case "$1" in /proc/sys/*) V=$(cat "$1") ;; *) read -r V < "$1" ;; esac 2>/dev/null; }
 
 zone() {
     for z in /sys/class/thermal/thermal_zone*; do
@@ -53,7 +54,7 @@ knob() {
         bore) NODE=/proc/sys/kernel/sched_burst_penalty_scale OFF=0 ON=1280 WHAT="BORE" ;;
         ddr) NODE=/sys/module/aurvy_devfreq_boost/parameters/boost_ddr OFF=N ON=Y WHAT="DRAM boost" LOAD=1 ;;
         read) NODE=/sys/module/filemap/parameters/mmap_readaround_kb OFF=0 ON=128 WHAT="Small read-around" ;;
-        mem) NODE=/proc/sys/vm/swappiness; rd $NODE; OFF=$V ON=160 WHAT="Swappiness 160" ;;
+        mem) NODE=/proc/sys/vm/swappiness; rd $NODE; OFF=$V ON=160 WHAT="Swappiness 160 instead of $V" ;;
         none) WHAT="Recording only"; return ;;
         *) die "Unknown feature '$K'. Choose read, mem, gpu, touch, ddr, cass, bore or none." ;;
     esac
