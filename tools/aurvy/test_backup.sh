@@ -23,6 +23,6 @@ mkdir "$dir/sd"
 cp() { command cp "$@"; return 1; }    # a full storage leaves half a file behind
 check storage_full "FAILED" ""
 unset -f cp
-check saves "old boot saved" working
+check saves "Copy it to a computer" working
 echo untested > "$dir/boot.img"
 check keeps_the_working_one "already in" working

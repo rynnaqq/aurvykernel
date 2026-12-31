@@ -54,6 +54,7 @@ save_boot() {
   elif [ -d "${dir%/*}" ] && mkdir -p $dir && cp -f $AKHOME/boot.img $dir/new.tmp && mv -f $dir/new.tmp "$dir/$file"; then
     chown -R 1023:1023 $dir; chmod 775 $dir; chmod 664 "$dir/$file";
     ui_print "  Backup   : old boot saved to AurvyKernel/$file";
+    ui_print "             Copy it to a computer before you restart";
   else
     rm -f $dir/new.tmp;
     ui_print "  Backup   : FAILED, the old boot image was not saved";
