@@ -134,6 +134,7 @@ jobs:
           /tmp/test_aurvy_logic | tee aurvy_unit_tests.log
           sh tools/aurvy/test_bench.sh | tee -a aurvy_unit_tests.log
           sh tools/aurvy/test_swap.sh | tee -a aurvy_unit_tests.log
+          sh tools/aurvy/test_backup.sh | tee -a aurvy_unit_tests.log
 
           # Verify ARM64 KUnit suite object and dev Image were produced cleanly
           test -f out_kunit/drivers/misc/aurvy_kunit_test.o
@@ -273,6 +274,15 @@ jobs:
             echo "zip_name=$(basename "$ZIP_FILE")"
             echo "uts_release=${UTS_RELEASE}"
           } >> "$GITHUB_OUTPUT"
+
+      - name: Start the finished kernel in an emulator
+        env:
+          VARIANT_LABEL: ${{ steps.build.outputs.variant_label }}
+        run: |
+          sudo apt-get install -y --no-install-recommends qemu-system-arm
+          export CLANG="${RUNNER_TEMP}/aurvy-toolchain/clang-${LLVM_VERSION}/bin/clang"
+          export PATH="$(dirname "$CLANG"):$PATH"
+          sh tools/aurvy/test_boot.sh "dist/Image-${VARIANT_LABEL}"
 
       - name: Write job summary
         env:

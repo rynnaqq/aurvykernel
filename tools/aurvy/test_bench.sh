@@ -80,3 +80,9 @@ frames > "$dir/out"
 used=$(grep '^C' "$dir/out")
 [ "$used" = "C 1 thermal-cpufreq-1" ] || { echo "not ok - aurvy_bench_heat_controls: $used"; exit 1; }
 echo "ok - aurvy_bench_heat_controls"
+
+# Some shells read byte by byte, and /proc/sys only answers the first read: 100 became 1.
+f=/proc/sys/vm/min_free_kbytes
+rd $f
+[ "$V" = "$(cat $f)" ] || { echo "not ok - aurvy_bench_reads_whole_sysctl: $V"; exit 1; }
+echo "ok - aurvy_bench_reads_whole_sysctl"
