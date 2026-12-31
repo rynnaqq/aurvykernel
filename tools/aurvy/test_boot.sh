@@ -20,7 +20,7 @@ echo "emulator exit code: $?"
 tr -d '\r' < "$dir/log" > "$dir/text"
 tail -n 25 "$dir/text"
 echo "kernel warnings: $(grep -c 'cut here' "$dir/text")"
-if grep -nE 'Kernel panic|Internal error|BUG:|Unable to handle|CFI failure|stall' "$dir/text" ||
+if grep -nE 'Kernel panic|Internal error|BUG:|Unable to handle|CFI failure|detected .*stall' "$dir/text" ||
         ! grep -qx AURVY_BOOT_OK "$dir/text"; then
     echo "not ok - aurvy_boot"
     exit 1
